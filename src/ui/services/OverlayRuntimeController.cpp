@@ -6,6 +6,7 @@
 #include "OverlayRuntimeController.hpp"
 
 #include <QCoreApplication>
+#include <QDebug>
 #include <QDir>
 #include <QFileInfo>
 
@@ -32,11 +33,28 @@ OverlayRuntimeController::OverlayRuntimeController(QObject* parent)
     , m_gameDetectionService(std::make_unique<GameDetectionService>(this))
     , m_frameMetricsService(std::make_unique<FrameMetricsService>(this))
 {
+    m_gameLostTimer.setSingleShot(true);
+    m_gameLostTimer.setInterval(kGameLostHoldMs);
+    connect(&m_gameLostTimer, &QTimer::timeout, this, [this]() {
+        m_gameHeld = false;
+        recomputeState();
+    });
+
     connect(m_gameDetectionService.get(), &GameDetectionService::detectionChanged,
             this, [this]() { recomputeState(); });
 
     connect(m_frameMetricsService.get(), &FrameMetricsService::metricsChanged,
             this, [this]() { recomputeState(); });
+    connect(m_frameMetricsService.get(), &FrameMetricsService::sampled,
+            this, [this]() { emit frameMetricsUpdated(); });
+
+    // ── Captura em segundo plano: começa com o processo, independente do overlay ──
+    m_gameDetectionService->start();
+    m_backgroundCapture = m_frameMetricsService->hasPlatformBackend();
+    if (m_backgroundCapture) {
+        m_frameMetricsService->start(0);   // alvo automático até um jogo ser detectado
+        qInfo() << "[Overlay] captura de FPS/frametime em segundo plano iniciada (alvo automático)";
+    }
 
     updateFromSettings();
 }
@@ -59,14 +77,17 @@ OverlayRuntimeController::RuntimeState OverlayRuntimeController::currentState() 
 ny::domain::frame::FrameMetricsInfo OverlayRuntimeController::frameMetricsInfo() const {
     ny::domain::frame::FrameMetricsInfo info;
     if (!m_frameMetricsService->isRunning()) {
+        info.status = "captura de FPS parada (sem jogo detectado)";
         return info;
     }
     const auto m = m_frameMetricsService->currentMetrics();
     info.captureActive = m.hookActive;
-    info.processId     = static_cast<std::uint32_t>(m_frameMetricsService->trackedPid());
-    info.processName   = (m.processName.isEmpty() ? m_state.detectedGameName : m.processName).toStdString();
+    info.processId     = static_cast<std::uint32_t>(m.processId > 0 ? m.processId
+                                                                     : m_frameMetricsService->trackedPid());
+    info.processName   = (m.processName.isEmpty() && m_state.gameDetected
+                              ? m_state.detectedGameName : m.processName).toStdString();
     info.graphicsApi   = m.graphicsApi.toStdString();
-    if (m.hookActive) {
+    if (m.hookActive && info.processId != 0) {
         info.fps = m.fps;
         if (m.frameTimeMs > 0.0f)    info.frameTimeMs    = m.frameTimeMs;
         if (m.frameTimeP99Ms > 0.0f) info.frameTimeP99Ms = m.frameTimeP99Ms;
@@ -78,39 +99,67 @@ ny::domain::frame::FrameMetricsInfo OverlayRuntimeController::frameMetricsInfo()
 }
 
 void OverlayRuntimeController::updateFromSettings() {
-    if (m_settings->overlayEnabled() && m_settings->autoEnableOnGameLaunch()) {
-        m_gameDetectionService->start();
-    } else {
-        m_gameDetectionService->stop();
+    // As configurações do overlay só afetam a EXIBIÇÃO; a captura continua sempre.
+    recomputeState();
+}
+
+void OverlayRuntimeController::updateCaptureTarget(const QString& reason) {
+    const auto detection = m_gameDetectionService->currentState();
+    const bool game = detection.gameRunning && detection.processId > 0;
+
+    if (m_backgroundCapture) {
+        // Windows: sessão contínua; só troca o alvo (jogo ou automático).
+        const qint64 target = game ? detection.processId : 0;
+        if (!m_frameMetricsService->isRunning()) {
+            m_frameMetricsService->start(target);
+        } else if (m_frameMetricsService->trackedPid() != target) {
+            qInfo().noquote() << "[Overlay] alvo de FPS:" << (target ? QString::number(target) : QStringLiteral("automático"))
+                              << "(" << reason << ")";
+            m_frameMetricsService->setTargetProcess(target);
+        }
+        return;
     }
 
-    recomputeState();
+    // Linux (hook / XCB Present): mede apenas o jogo detectado.
+    if (game) {
+        if (!m_frameMetricsService->isRunning()) {
+            m_frameMetricsService->start(detection.processId);
+        } else if (m_frameMetricsService->trackedPid() != detection.processId) {
+            m_frameMetricsService->addPid(detection.processId);
+        }
+    } else if (m_frameMetricsService->isRunning()) {
+        m_frameMetricsService->stop();
+    }
 }
 
 void OverlayRuntimeController::recomputeState() {
     const auto detectionState = m_gameDetectionService->currentState();
 
-    // ── Gerenciar ciclo de vida do FrameMetricsService ────────────────────────
-    if (detectionState.gameRunning && detectionState.processId > 0) {
-        if (!m_frameMetricsService->isRunning()) {
-            m_frameMetricsService->start(detectionState.processId);
-        } else if (m_frameMetricsService->trackedPid() != detectionState.processId) {
-            m_frameMetricsService->addPid(detectionState.processId);
-        }
-    } else {
-        if (m_frameMetricsService->isRunning()) {
-            m_frameMetricsService->stop();
-        }
+    // ── Captura (independente do overlay) ─────────────────────────────────────
+    updateCaptureTarget(detectionState.gameRunning ? QStringLiteral("jogo detectado")
+                                                   : QStringLiteral("sem jogo"));
+
+    // ── Histerese da detecção para a visibilidade do overlay ──────────────────
+    if (detectionState.gameRunning) {
+        m_gameHeld = true;
+        m_gameLostTimer.stop();
+    } else if (m_gameHeld && !m_gameLostTimer.isActive()) {
+        m_gameLostTimer.start();
     }
+    const bool gameForOverlay = detectionState.gameRunning || m_gameHeld;
 
     // ── Montar próximo estado ─────────────────────────────────────────────────
     RuntimeState nextState;
     nextState.configuredEnabled      = m_settings->overlayEnabled();
     nextState.autoEnableOnGameLaunch = m_settings->autoEnableOnGameLaunch();
     nextState.gameDetected           = detectionState.gameRunning;
-    nextState.detectedGameName       = detectionState.gameName;
+    nextState.detectedGameName       = detectionState.gameRunning ? detectionState.gameName
+                                                                  : m_state.detectedGameName;
+    if (!gameForOverlay) {
+        nextState.detectedGameName.clear();
+    }
     nextState.overlayActive          = nextState.configuredEnabled
-        && (!nextState.autoEnableOnGameLaunch || nextState.gameDetected);
+        && (!nextState.autoEnableOnGameLaunch || gameForOverlay);
 
     // ── Métricas de frame ─────────────────────────────────────────────────────
     const auto frameMetrics    = m_frameMetricsService->currentMetrics();
@@ -121,31 +170,35 @@ void OverlayRuntimeController::recomputeState() {
     nextState.fpsHookActive    = frameMetrics.hookActive;
     nextState.fpsHookPath      = hookLibPath();
     nextState.fpsStatusText    = frameMetrics.statusText;
+    nextState.frameProcessName = frameMetrics.processName;
+
+    // ── Resumo da captura (janela principal) ──────────────────────────────────
+    QString captureText;
+    if (!nextState.fpsStatusText.isEmpty()) {
+        captureText = QStringLiteral("FPS indisponível (sem permissão ETW: admin ou grupo "
+                                     "\"Usuários de log de desempenho\")");
+    } else if (nextState.fps > 0.1f) {
+        captureText = QStringLiteral("%1%2 • %3 FPS • %4 ms")
+            .arg(nextState.frameProcessName.isEmpty() ? QString() : nextState.frameProcessName + QStringLiteral(" • "),
+                 nextState.graphicsApi.isEmpty() ? QStringLiteral("API ?") : nextState.graphicsApi)
+            .arg(qRound(nextState.fps))
+            .arg(QString::number(nextState.frameTimeMs, 'f', 1));
+    }
 
     // ── Textos de status ──────────────────────────────────────────────────────
+    const QString gameText = QStringLiteral("%1 • %2")
+        .arg(nextState.detectedGameName,
+             detectionState.detectionReason.isEmpty()
+                 ? QStringLiteral("detecção automática")
+                 : detectionState.detectionReason);
+
     if (!nextState.configuredEnabled) {
         nextState.summaryText = QStringLiteral("Overlay desligado");
-        nextState.detailText  = QStringLiteral("Ative o overlay no menu OVER para permitir exibição em jogo.");
+        nextState.detailText  = QStringLiteral("Captura em segundo plano ativa; ative o overlay no menu OVER para exibir em jogo.");
     } else if (nextState.autoEnableOnGameLaunch) {
-        if (nextState.gameDetected) {
+        if (gameForOverlay) {
             nextState.summaryText = QStringLiteral("Overlay ativo automaticamente");
-            nextState.detailText  = QStringLiteral("%1 • %2")
-                .arg(nextState.detectedGameName,
-                     detectionState.detectionReason.isEmpty()
-                         ? QStringLiteral("detecção automática")
-                         : detectionState.detectionReason);
-            // API / FPS / frametime do jogo, quando disponíveis
-            if (!nextState.graphicsApi.isEmpty()) {
-                nextState.detailText += QStringLiteral(" • %1").arg(nextState.graphicsApi);
-            }
-            if (nextState.fps > 0.1f) {
-                nextState.detailText += QStringLiteral(" • %1 FPS • %2 ms")
-                    .arg(qRound(nextState.fps))
-                    .arg(QString::number(nextState.frameTimeMs, 'f', 1));
-            } else if (!nextState.fpsStatusText.isEmpty()) {
-                nextState.detailText += QStringLiteral(" • FPS indisponível (sem permissão ETW: "
-                                                       "admin ou grupo \"Usuários de log de desempenho\")");
-            }
+            nextState.detailText  = gameText;
         } else {
             nextState.summaryText = QStringLiteral("Aguardando jogo");
             nextState.detailText  = QStringLiteral("Monitorando %1 jogos indexados, apps em tela cheia e atividade alta de GPU.")
@@ -156,6 +209,22 @@ void OverlayRuntimeController::recomputeState() {
         nextState.detailText  = QStringLiteral("Ativação manual habilitada independentemente de jogo aberto.");
     }
 
+    // Subtítulo do overlay: estável (processo medido + API), sem números por segundo.
+    if (!nextState.frameProcessName.isEmpty()) {
+        nextState.overlaySubtitle = nextState.frameProcessName;
+    } else if (gameForOverlay && !nextState.detectedGameName.isEmpty()) {
+        nextState.overlaySubtitle = nextState.detectedGameName;
+    } else {
+        nextState.overlaySubtitle = QStringLiteral("Overlay pronto");
+    }
+    if (!nextState.graphicsApi.isEmpty()) {
+        nextState.overlaySubtitle += QStringLiteral("  •  ") + nextState.graphicsApi;
+    }
+
+    if (!captureText.isEmpty()) {
+        nextState.detailText += QStringLiteral(" • ") + captureText;
+    }
+
     // Emite apenas se algo relevante mudou
     if (nextState.configuredEnabled      == m_state.configuredEnabled
      && nextState.autoEnableOnGameLaunch == m_state.autoEnableOnGameLaunch
@@ -164,11 +233,13 @@ void OverlayRuntimeController::recomputeState() {
      && nextState.detectedGameName       == m_state.detectedGameName
      && nextState.summaryText            == m_state.summaryText
      && nextState.detailText             == m_state.detailText
+     && nextState.overlaySubtitle        == m_state.overlaySubtitle
      && qAbs(nextState.fps - m_state.fps) < 0.5f
      && qAbs(nextState.frameTimeMs - m_state.frameTimeMs) < 0.05f
      && nextState.graphicsApi            == m_state.graphicsApi
      && nextState.fpsHookActive          == m_state.fpsHookActive
-     && nextState.fpsStatusText          == m_state.fpsStatusText) {
+     && nextState.fpsStatusText          == m_state.fpsStatusText
+     && nextState.frameProcessName       == m_state.frameProcessName) {
         return;
     }
 

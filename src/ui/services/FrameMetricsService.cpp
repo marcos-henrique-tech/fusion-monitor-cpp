@@ -267,12 +267,12 @@ FrameMetricsService::FrameMetrics FrameMetricsService::currentMetrics() const {
  *   2. XCB Present      — usa m_xcbFrameCount acumulado
  */
 void FrameMetricsService::onFpsTick() {
-    if (m_pid <= 0) return;
-
     if (m_backend) {
         pollPlatformBackend();
         return;
     }
+
+    if (m_pid <= 0) return;
 
     uint32_t framesThisTick = 0;
     bool     fromHook       = false;
@@ -316,6 +316,7 @@ void FrameMetricsService::onFpsTick() {
         m_metrics = newMetrics;
         emit metricsChanged();
     }
+    emit sampled();
 }
 
 /**
@@ -324,8 +325,6 @@ void FrameMetricsService::onFpsTick() {
  * registrar novas janelas XCB Present.
  */
 void FrameMetricsService::onPollTick() {
-    if (m_pid <= 0) return;
-
     if (m_backend) {
         // Sem privilégio / falha: tenta de novo a cada ~30 s (15 ticks de 2 s).
         using ny::infra::common::frame::FrameBackendState;
@@ -345,6 +344,8 @@ void FrameMetricsService::onPollTick() {
         }
         return;
     }
+
+    if (m_pid <= 0) return;
 
     const QString api = detectApi(m_pid);
     if (api != m_metrics.graphicsApi) {
@@ -811,14 +812,34 @@ QString FrameMetricsService::detectApi(qint64 pid) const {
 
 // ── Backend de plataforma (Windows: PresentMon/ETW) ───────────────────────────
 
-bool FrameMetricsService::ensurePlatformBackend() {
-    using ny::infra::common::frame::FrameBackendState;
-
+bool FrameMetricsService::hasPlatformBackend() {
     if (!m_backend && !m_backendChecked) {
         m_backendChecked = true;
         m_backend = ny::infra::common::frame::createPlatformFrameMetricsBackend();
     }
-    if (!m_backend) {
+    return m_backend != nullptr;
+}
+
+void FrameMetricsService::setTargetProcess(qint64 pid) {
+    if (!m_backend || pid < 0) {
+        return;
+    }
+    if (pid == m_pid) {
+        return;
+    }
+    m_pid = pid;
+    m_metrics.processId   = pid;
+    m_metrics.graphicsApi = detectApi(pid);
+    m_backend->setTargetProcess(static_cast<std::uint32_t>(pid));
+    if (isRunning()) {
+        pollPlatformBackend();
+    }
+}
+
+bool FrameMetricsService::ensurePlatformBackend() {
+    using ny::infra::common::frame::FrameBackendState;
+
+    if (!hasPlatformBackend()) {
         return false;   // Linux: caminho legado (hook / XCB Present)
     }
 
@@ -843,8 +864,8 @@ void FrameMetricsService::pollPlatformBackend() {
 
     FrameMetrics next;
     next.processId   = m_pid;
-    next.graphicsApi = m_metrics.graphicsApi;
-    next.processName = m_metrics.processName;
+    next.graphicsApi = m_pid > 0 ? m_metrics.graphicsApi : QString{};
+    next.processName = m_pid > 0 ? m_metrics.processName : QString{};
     next.source      = QString::fromStdString(m_backend->name());
 
     if (m_backend->state() != FrameBackendState::Running) {
@@ -853,11 +874,16 @@ void FrameMetricsService::pollPlatformBackend() {
     } else {
         next.hookActive = true;
         if (const auto s = m_backend->sample()) {
+            next.processId = s->processId;
             if (s->fps)            next.fps            = static_cast<float>(*s->fps);
             if (s->frameTimeMs)    next.frameTimeMs    = static_cast<float>(*s->frameTimeMs);
             if (s->frameTimeP99Ms) next.frameTimeP99Ms = static_cast<float>(*s->frameTimeP99Ms);
-            if (!s->graphicsApi.empty()) next.graphicsApi = QString::fromStdString(s->graphicsApi);
-            if (!s->processName.empty()) next.processName = QString::fromStdString(s->processName);
+            // Processo realmente medido (pode diferir do alvo: fallback automático).
+            const bool sameProcess = static_cast<qint64>(s->processId) == m_metrics.processId;
+            next.processName = s->processName.empty() && sameProcess
+                ? m_metrics.processName : QString::fromStdString(s->processName);
+            next.graphicsApi = s->graphicsApi.empty() && sameProcess
+                ? m_metrics.graphicsApi : QString::fromStdString(s->graphicsApi);
             next.presentMode = QString::fromStdString(s->presentMode);
         }
     }
@@ -868,11 +894,13 @@ void FrameMetricsService::pollPlatformBackend() {
                       || next.graphicsApi != m_metrics.graphicsApi
                       || next.statusText  != m_metrics.statusText
                       || next.presentMode != m_metrics.presentMode
-                      || next.processName != m_metrics.processName;
+                      || next.processName != m_metrics.processName
+                      || next.processId   != m_metrics.processId;
     m_metrics = next;
     if (changed) {
         emit metricsChanged();
     }
+    emit sampled();
 }
 
 } // namespace ny::ui::services

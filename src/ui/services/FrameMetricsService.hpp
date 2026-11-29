@@ -68,9 +68,17 @@ public:
     explicit FrameMetricsService(QObject* parent = nullptr);
     ~FrameMetricsService() override;
 
+    /// Inicia a medição. Com backend de plataforma (Windows) pid pode ser 0 = alvo automático
+    /// (janela em primeiro plano / processo que mais apresenta). No Linux exige o PID do jogo.
     void start(qint64 pid);
     void addPid(qint64 pid);   ///< adiciona janelas de um PID extra sem resetar estado
     void stop();
+
+    /// true quando há backend de plataforma (Windows/PresentMon): permite captura contínua
+    /// em segundo plano, independente de jogo detectado. Não inicia a sessão.
+    [[nodiscard]] bool hasPlatformBackend();
+    /// Troca o processo alvo sem reiniciar a sessão (0 = automático). Só com backend.
+    void setTargetProcess(qint64 pid);
 
     [[nodiscard]] bool         isRunning()      const;
     [[nodiscard]] qint64       trackedPid()     const;
@@ -82,7 +90,8 @@ public:
                            qintptr*          result) override;
 
 signals:
-    void metricsChanged();
+    void metricsChanged();   ///< valores relevantes mudaram (UI)
+    void sampled();          ///< a cada amostra (~1 s), mudando ou não (snapshot / segundo plano)
 
 private slots:
     void onFpsTick();   // a cada 1 s: publica fps, zera contador

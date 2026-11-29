@@ -306,12 +306,23 @@ void MainWindow::wireSignals() {
             if (m_overlayWindow) {
                 m_overlayWindow->setRuntimeState(m_overlayRuntimeController->currentState());
             }
-            // Métricas de frame → snapshot agregado (base do modo em segundo plano / app mobile)
+        }
+    );
+
+    // Métricas de frame → snapshot agregado (captura em segundo plano, independe do overlay)
+    connect(
+        m_overlayRuntimeController.get(),
+        &ny::ui::services::OverlayRuntimeController::frameMetricsUpdated,
+        this,
+        [this]() {
             if (const auto hub = m_viewModel->metricsHub()) {
                 hub->updateFrameMetrics(m_overlayRuntimeController->frameMetricsInfo());
             }
         }
     );
+    if (const auto hub = m_viewModel->metricsHub()) {
+        hub->updateFrameMetrics(m_overlayRuntimeController->frameMetricsInfo());   // estado inicial
+    }
 }
 
 } // namespace ny::ui::qt
