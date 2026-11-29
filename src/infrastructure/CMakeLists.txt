@@ -135,7 +135,114 @@ if(WIN32)
     )
 
     # pdh: contadores de desempenho (frequência atual por CPU)
-    target_link_libraries(ny_infrastructure PRIVATE pdh)
+    # dxgi: identificação da GPU (nome, VRAM, driver)
+    target_link_libraries(ny_infrastructure PRIVATE pdh dxgi)
+
+    target_sources(ny_infrastructure PRIVATE
+            windows/readers/gpu/DxgiAdapterReader.cpp
+            windows/readers/gpu/DxgiAdapterReader.hpp
+    )
+
+    # --------------------------------------------------------
+    # ADLX (telemetria de GPUs AMD)
+    # Os headers do SDK ADLX (GPUOpen, licença própria da AMD) NÃO são
+    # versionados no repositório: são baixados no configure para o
+    # diretório de build, fixados em um commit. A amdadlx64.dll é carregada
+    # em tempo de execução (instalada pelo driver AMD); sem ela o app segue
+    # funcionando, só sem telemetria AMD.
+    # --------------------------------------------------------
+    option(NY_ENABLE_ADLX "Telemetria de GPU AMD via ADLX (baixa os headers do SDK no configure)" ON)
+
+    if(NY_ENABLE_ADLX)
+        set(NY_ADLX_COMMIT "32b5a740d42295c5dfe9026b9f52683da0f3af91")
+        set(NY_ADLX_URL "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/ADLX/${NY_ADLX_COMMIT}")
+        set(NY_ADLX_DIR "${CMAKE_BINARY_DIR}/_deps/adlx")
+        set(NY_ADLX_FILES
+            SDK/Include/ADLX.h
+            SDK/Include/ADLXDefines.h
+            SDK/Include/ADLXStructures.h
+            SDK/Include/ADLXVersion.h
+            SDK/Include/I3DSettings.h
+            SDK/Include/I3DSettings1.h
+            SDK/Include/I3DSettings2.h
+            SDK/Include/I3DSettings3.h
+            SDK/Include/IApplications.h
+            SDK/Include/IChangedEvent.h
+            SDK/Include/ICollections.h
+            SDK/Include/IDesktops.h
+            SDK/Include/IDisplay3DLUT.h
+            SDK/Include/IDisplayGamma.h
+            SDK/Include/IDisplayGamut.h
+            SDK/Include/IDisplaySettings.h
+            SDK/Include/IDisplays.h
+            SDK/Include/IDisplays1.h
+            SDK/Include/IDisplays2.h
+            SDK/Include/IDisplays3.h
+            SDK/Include/IGPUAutoTuning.h
+            SDK/Include/IGPUManualFanTuning.h
+            SDK/Include/IGPUManualGFXTuning.h
+            SDK/Include/IGPUManualPowerTuning.h
+            SDK/Include/IGPUManualVRAMTuning.h
+            SDK/Include/IGPUPresetTuning.h
+            SDK/Include/IGPUTuning.h
+            SDK/Include/IGPUTuning1.h
+            SDK/Include/II2C.h
+            SDK/Include/ILog.h
+            SDK/Include/IMultiMedia.h
+            SDK/Include/IPerformanceMonitoring.h
+            SDK/Include/IPerformanceMonitoring1.h
+            SDK/Include/IPerformanceMonitoring2.h
+            SDK/Include/IPerformanceMonitoring3.h
+            SDK/Include/IPowerTuning.h
+            SDK/Include/IPowerTuning1.h
+            SDK/Include/ISmartAccessMemory.h
+            SDK/Include/ISystem.h
+            SDK/Include/ISystem1.h
+            SDK/Include/ISystem2.h
+            SDK/Include/ISystem3.h
+            SDK/ADLXHelper/Windows/Cpp/ADLXHelper.h
+            SDK/ADLXHelper/Windows/Cpp/ADLXHelper.cpp
+            SDK/Platform/Windows/WinAPIs.cpp
+        )
+
+        set(NY_ADLX_OK TRUE)
+        foreach(_adlx_file IN LISTS NY_ADLX_FILES)
+            set(_adlx_dst "${NY_ADLX_DIR}/${NY_ADLX_COMMIT}/${_adlx_file}")
+            if(NOT EXISTS "${_adlx_dst}")
+                file(DOWNLOAD "${NY_ADLX_URL}/${_adlx_file}" "${_adlx_dst}.part"
+                     STATUS _adlx_status TLS_VERIFY ON)
+                list(GET _adlx_status 0 _adlx_code)
+                if(NOT _adlx_code EQUAL 0)
+                    file(REMOVE "${_adlx_dst}.part")
+                    message(WARNING "[ADLX] Falha ao baixar ${_adlx_file}: ${_adlx_status}. "
+                                    "Telemetria AMD desativada (use -DNY_ENABLE_ADLX=OFF para nao tentar).")
+                    set(NY_ADLX_OK FALSE)
+                    break()
+                endif()
+                file(RENAME "${_adlx_dst}.part" "${_adlx_dst}")
+            endif()
+        endforeach()
+
+        if(NY_ADLX_OK)
+            set(_adlx_sdk "${NY_ADLX_DIR}/${NY_ADLX_COMMIT}/SDK")
+
+            add_library(ny_adlx_helper STATIC
+                    "${_adlx_sdk}/ADLXHelper/Windows/Cpp/ADLXHelper.cpp"
+                    "${_adlx_sdk}/Platform/Windows/WinAPIs.cpp"
+            )
+            target_include_directories(ny_adlx_helper SYSTEM PUBLIC "${_adlx_sdk}")
+            # Código de terceiros: sem avisos do /W4 global
+            target_compile_options(ny_adlx_helper PRIVATE /w)
+
+            target_sources(ny_infrastructure PRIVATE
+                    windows/readers/gpu/AdlxGpuReader.cpp
+                    windows/readers/gpu/AdlxGpuReader.hpp
+            )
+            target_link_libraries(ny_infrastructure PRIVATE ny_adlx_helper)
+            target_compile_definitions(ny_infrastructure PRIVATE NY_HAS_ADLX=1)
+            message(STATUS "[ADLX] Telemetria AMD habilitada (SDK ${NY_ADLX_COMMIT})")
+        endif()
+    endif()
 
 endif()
 
