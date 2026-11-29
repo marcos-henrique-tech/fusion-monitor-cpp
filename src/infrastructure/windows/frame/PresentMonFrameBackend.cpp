@@ -192,6 +192,20 @@ struct PresentMonFrameBackend::Impl {
     // Chamado com `mutex` travado.
     uint32_t autoPickPid(uint64_t now) const
     {
+        // 1) Processo da janela em primeiro plano, se estiver apresentando.
+        DWORD foregroundPid = 0;
+        if (HWND fg = GetForegroundWindow()) {
+            GetWindowThreadProcessId(fg, &foregroundPid);
+        }
+        if (foregroundPid != 0 && foregroundPid != dwmPid && foregroundPid != selfPid) {
+            const auto it = windows.find(foregroundPid);
+            if (it != windows.end() && it->second.lastQpc != 0
+                && !(now > it->second.lastQpc && now - it->second.lastQpc > kStaleSeconds * qpcFrequency)) {
+                return foregroundPid;
+            }
+        }
+
+        // 2) Senão, o processo que mais apresentou no último segundo.
         uint32_t best = 0;
         size_t bestCount = 0;
         for (const auto& [pid, w] : windows) {
@@ -331,7 +345,19 @@ std::optional<FrameMetricsSample> PresentMonFrameBackend::sample()
     if (d.state != FrameBackendState::Running) return std::nullopt;
 
     const uint64_t now = qpcNow();
-    const uint32_t pid = d.targetPid != 0 ? d.targetPid : d.autoPickPid(now);
+    // Alvo preferido: se o processo alvo não apresenta nada há kStaleSeconds (ex.: detecção
+    // de jogo apontou um processo auxiliar, jogo minimizado/carregando), cai no automático.
+    uint32_t pid = d.targetPid;
+    if (pid != 0) {
+        const auto t = d.windows.find(pid);
+        const bool idle = t == d.windows.end() || t->second.lastQpc == 0
+                       || (now > t->second.lastQpc && now - t->second.lastQpc > kStaleSeconds * d.qpcFrequency);
+        if (idle) {
+            if (const uint32_t alt = d.autoPickPid(now); alt != 0) pid = alt;
+        }
+    } else {
+        pid = d.autoPickPid(now);
+    }
     if (pid == 0) return std::nullopt;
 
     FrameMetricsSample s;

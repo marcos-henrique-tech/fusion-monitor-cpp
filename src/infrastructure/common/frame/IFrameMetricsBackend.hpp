@@ -51,7 +51,10 @@ public:
     virtual bool start() = 0;
     virtual void stop() = 0;
 
-    /// Processo alvo. 0 = automático (processo que mais apresenta, exceto DWM e nós mesmos).
+    /// Processo alvo (preferido). 0 = automático: processo da janela em primeiro plano se
+    /// estiver apresentando; senão o que mais apresenta (exceto DWM e nós mesmos).
+    /// Se o alvo não apresenta há alguns segundos, sample() usa o automático e informa
+    /// o processo realmente medido em FrameMetricsSample::processId/processName.
     virtual void setTargetProcess(std::uint32_t pid) = 0;
 
     /// Métricas da janela mais recente; nullopt quando não há processo/dados.
