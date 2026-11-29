@@ -5,6 +5,8 @@ add_library(ny_application STATIC
         services/MetricsHub.hpp
         serialization/MetricsSnapshotJson.cpp
         serialization/MetricsSnapshotJson.hpp
+        publishers/JsonFileMetricsPublisher.cpp
+        publishers/JsonFileMetricsPublisher.hpp
 )
 
 target_include_directories(ny_application

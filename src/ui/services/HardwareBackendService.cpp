@@ -8,6 +8,8 @@
 
 #include <exception>
 
+#include "publishers/JsonFileMetricsPublisher.hpp"
+
 #if defined(__linux__)
 #include "linux/factory/LinuxProviderFactory.hpp"
 using PlatformProviderFactory = ny::infra::linux::LinuxProviderFactory;
@@ -22,6 +24,10 @@ namespace ny::ui::services {
 
     HardwareBackendService::HardwareBackendService()
         : m_metricsHub(std::make_shared<ny::application::services::MetricsHub>()) {
+        // Diagnóstico opcional: NY_METRICS_DUMP=<arquivo.json> grava o snapshot a cada coleta.
+        if (auto dump = ny::application::publishers::JsonFileMetricsPublisher::fromEnvironment()) {
+            m_metricsHub->addPublisher(std::move(dump));
+        }
         PlatformProviderFactory providerFactory;
         m_cpuProvider = providerFactory.createCpuProvider();
         m_memoryProvider = providerFactory.createMemoryProvider();
