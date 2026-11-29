@@ -158,6 +158,12 @@ if(WIN32)
     target_sources(ny_infrastructure PRIVATE
             windows/readers/gpu/DxgiAdapterReader.cpp
             windows/readers/gpu/DxgiAdapterReader.hpp
+            windows/readers/gpu/GpuTelemetrySample.hpp
+            # ADL: backend padrão de GPU AMD (atiadlxx.dll do driver, carregada em runtime;
+            # declarações próprias em AdlApi.hpp, nenhum arquivo do SDK é usado)
+            windows/readers/gpu/AdlApi.hpp
+            windows/readers/gpu/AdlGpuReader.cpp
+            windows/readers/gpu/AdlGpuReader.hpp
     )
 
     # --------------------------------------------------------

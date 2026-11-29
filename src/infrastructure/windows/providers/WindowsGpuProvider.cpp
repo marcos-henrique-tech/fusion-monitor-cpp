@@ -13,8 +13,16 @@
  */
 #include "WindowsGpuProvider.hpp"
 
+#include "windows/readers/gpu/AdlGpuReader.hpp"
+#include "windows/readers/gpu/GpuTelemetrySample.hpp"
+
 #if defined(NY_HAS_ADLX)
 #include "windows/readers/gpu/AdlxGpuReader.hpp"
+#else
+namespace ny::infra::windows::reader {
+    /// Sem NY_ENABLE_ADLX: tipo vazio só para o unique_ptr (m_adlx fica sempre nulo).
+    class AdlxGpuReader final {};
+}
 #endif
 
 namespace ny::infra::windows {
@@ -29,9 +37,34 @@ namespace ny::infra::windows {
             info.vramTotalMB = static_cast<std::uint32_t>(bytes / kMiB);
             info.vramTotalGB = static_cast<std::uint32_t>((bytes + kGiB / 2) / kGiB);
         }
+
+        void apply(ny::domain::hardware::GPUInfo& info, const reader::GpuTelemetrySample& s) {
+            info.vendor = "AMD";
+            if (!s.name.empty()) info.model = s.name;
+            if (s.totalVramMB > 0) setVramTotal(info, static_cast<std::uint64_t>(s.totalVramMB) * kMiB);
+
+            if (s.usagePercent)              info.utilizationPercent = static_cast<float>(*s.usagePercent);
+            if (s.clockMHz && *s.clockMHz >= 0)
+                                             info.frequencyMHz = static_cast<std::uint32_t>(*s.clockMHz);
+            if (s.temperatureCelsius)        info.temperatureCelsius = static_cast<float>(*s.temperatureCelsius);
+            if (s.hotspotTemperatureCelsius) info.hotspotTemperatureCelsius = static_cast<float>(*s.hotspotTemperatureCelsius);
+            if (s.powerWatts)                info.powerWatts = static_cast<float>(*s.powerWatts);
+            if (s.fanRpm && *s.fanRpm >= 0)  info.fanRpm = static_cast<std::uint32_t>(*s.fanRpm);
+            if (s.voltageMilliVolts && *s.voltageMilliVolts >= 0)
+                                             info.coreVoltageMilliVolts = static_cast<std::uint32_t>(*s.voltageMilliVolts);
+            if (s.vramUsedMB && *s.vramUsedMB >= 0) {
+                const auto usedMB = static_cast<std::uint64_t>(*s.vramUsedMB);
+                info.vramUsedMB = usedMB;
+                info.vramUsedGB = usedMB / 1024u;
+            }
+        }
     } // namespace
 
     WindowsGPUProvider::WindowsGPUProvider() {
+        auto adl = std::make_unique<reader::AdlGpuReader>();
+        if (adl->isAvailable()) {
+            m_adl = std::move(adl);
+        }
 #if defined(NY_HAS_ADLX)
         auto adlx = std::make_unique<reader::AdlxGpuReader>();
         if (adlx->isAvailable()) {
@@ -39,10 +72,21 @@ namespace ny::infra::windows {
         }
 #endif
         reader::DxgiAdapterReader dxgi;
-        m_adapter = dxgi.readPrimaryAdapter(m_adlx ? kAmdVendorId : 0);
+        m_adapter = dxgi.readPrimaryAdapter((m_adl || m_adlx) ? kAmdVendorId : 0);
     }
 
     WindowsGPUProvider::~WindowsGPUProvider() = default;
+
+    std::string WindowsGPUProvider::backendStatus() const {
+        std::string s = m_adl ? "ADL: " + m_adl->status() : std::string("ADL: indisponível");
+#if defined(NY_HAS_ADLX)
+        s += m_adlx ? " | ADLX: ativo" : " | ADLX: indisponível";
+#else
+        s += " | ADLX: não compilado";
+#endif
+        s += m_adapter ? " | DXGI: " + m_adapter->name : std::string(" | DXGI: sem adaptador");
+        return s;
+    }
 
     ny::domain::hardware::GPUInfo WindowsGPUProvider::collect() {
         using namespace ny::domain::hardware;
@@ -56,36 +100,30 @@ namespace ny::infra::windows {
             setVramTotal(info, m_adapter->dedicatedVideoMemoryBytes);
         }
 
-#if defined(NY_HAS_ADLX)
-        if (m_adlx) {
-            if (const auto sample = m_adlx->read(); sample.has_value()) {
-                info.vendor = "AMD";
-                if (!sample->name.empty()) {
-                    info.model = sample->name;
-                }
-                if (sample->totalVramMB > 0) {
-                    setVramTotal(info, static_cast<std::uint64_t>(sample->totalVramMB) * kMiB);
-                }
+        std::optional<reader::GpuTelemetrySample> sample;
+        if (m_adl) {
+            sample = m_adl->read();
+        }
 
-                if (sample->usagePercent)       info.utilizationPercent = static_cast<float>(*sample->usagePercent);
-                if (sample->clockMHz && *sample->clockMHz >= 0)
-                                                info.frequencyMHz = static_cast<std::uint32_t>(*sample->clockMHz);
-                if (sample->temperatureCelsius) info.temperatureCelsius = static_cast<float>(*sample->temperatureCelsius);
-                if (sample->hotspotTemperatureCelsius)
-                                                info.hotspotTemperatureCelsius = static_cast<float>(*sample->hotspotTemperatureCelsius);
-                if (sample->powerWatts)         info.powerWatts = static_cast<float>(*sample->powerWatts);
-                if (sample->fanRpm && *sample->fanRpm >= 0)
-                                                info.fanRpm = static_cast<std::uint32_t>(*sample->fanRpm);
-                if (sample->voltageMilliVolts && *sample->voltageMilliVolts >= 0)
-                                                info.coreVoltageMilliVolts = static_cast<std::uint32_t>(*sample->voltageMilliVolts);
-                if (sample->vramUsedMB && *sample->vramUsedMB >= 0) {
-                    const auto usedMB = static_cast<std::uint64_t>(*sample->vramUsedMB);
-                    info.vramUsedMB = usedMB;
-                    info.vramUsedGB = usedMB / 1024u;
+#if defined(NY_HAS_ADLX)
+        // ADLX só entra se a ADL falhou ou deixou métricas de fora.
+        if (m_adlx && (!sample || !sample->isComplete())) {
+            if (auto adlxSample = m_adlx->read(); adlxSample.has_value()) {
+                if (sample) {
+                    sample->fillMissingFrom(*adlxSample);
+                } else {
+                    sample = std::move(adlxSample);
                 }
             }
         }
 #endif
+
+        if (sample) {
+            apply(info, *sample);
+            if (m_adapter.has_value() && !m_adapter->name.empty()) {
+                info.model = m_adapter->name; // nome amigável do DXGI ("AMD Radeon RX 6750 XT")
+            }
+        }
 
         return info;
     }

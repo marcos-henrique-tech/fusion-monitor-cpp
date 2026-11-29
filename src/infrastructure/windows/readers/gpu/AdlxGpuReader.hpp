@@ -15,6 +15,9 @@
  * carregada dinamicamente pelo ADLXHelper; se não existir (GPU não AMD
  * ou driver antigo) o reader apenas fica indisponível.
  * Compilado somente quando NY_HAS_ADLX está definido (ver CMake).
+ * Backend OPCIONAL (NY_ENABLE_ADLX, OFF por padrão): o SDK ADLX é coberto
+ * pela licença proprietária da AMD, incompatível com distribuição GPL-3.
+ * O backend padrão de GPU AMD é o AdlGpuReader (ADL).
  */
 #pragma once
 #ifndef NY_FUSION_MONITOR_ADLXGPUREADER_HPP
@@ -25,21 +28,11 @@
 #include <optional>
 #include <string>
 
+#include "windows/readers/gpu/GpuTelemetrySample.hpp"
+
 namespace ny::infra::windows::reader {
 
-    struct AdlxGpuSample {
-        std::string name;
-        std::uint32_t totalVramMB{ 0 };
-
-        std::optional<double> usagePercent;
-        std::optional<int> clockMHz;
-        std::optional<double> temperatureCelsius;
-        std::optional<double> hotspotTemperatureCelsius;
-        std::optional<double> powerWatts;          ///< Total Board Power (ou GPU power)
-        std::optional<int> fanRpm;
-        std::optional<int> vramUsedMB;
-        std::optional<int> voltageMilliVolts;
-    };
+    using AdlxGpuSample = GpuTelemetrySample;
 
     class AdlxGpuReader final {
     public:

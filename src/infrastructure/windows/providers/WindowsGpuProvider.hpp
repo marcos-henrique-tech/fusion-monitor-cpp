@@ -14,15 +14,18 @@
  * @brief Provider de GPU para Windows.
  *
  * - Identificação (nome, vendor, VRAM, driver): DXGI, qualquer fabricante.
- * - Telemetria AMD (uso, clock, temperatura, consumo, fan, VRAM usada,
- *   voltagem): ADLX, carregado dinamicamente (amdadlx64.dll).
- * Sem GPU/ADLX o GPUInfo volta vazio ou só com a identificação.
+ * - Telemetria AMD, em ordem:
+ *     1) ADL  (atiadlxx.dll do driver) — padrão
+ *     2) ADLX (amdadlx64.dll) — só se compilado com NY_ENABLE_ADLX=ON, usado
+ *        quando a ADL falha ou para completar métricas ausentes
+ *     3) apenas DXGI
  */
 #ifndef NY_FUSION_MONITOR_WINDOWSGPUPROVIDER_HPP
 #define NY_FUSION_MONITOR_WINDOWSGPUPROVIDER_HPP
 
 #include <memory>
 #include <optional>
+#include <string>
 
 #include "../domain/hardware/GPUInfo.hpp"
 #include "../domain/providers/GPUProvider.hpp"
@@ -31,6 +34,7 @@
 namespace ny::infra::windows {
 
     namespace reader {
+        class AdlGpuReader;
         class AdlxGpuReader;
     }
 
@@ -41,9 +45,13 @@ namespace ny::infra::windows {
 
         ny::domain::hardware::GPUInfo collect() override;
 
+        /// Diagnóstico: quais backends estão ativos.
+        [[nodiscard]] std::string backendStatus() const;
+
     private:
         std::optional<reader::DxgiAdapterInfo> m_adapter;
-        std::unique_ptr<reader::AdlxGpuReader> m_adlx;  ///< nullptr sem ADLX
+        std::unique_ptr<reader::AdlGpuReader> m_adl;    ///< nullptr sem GPU/driver AMD
+        std::unique_ptr<reader::AdlxGpuReader> m_adlx;  ///< nullptr sem ADLX (ou não compilado)
     };
 
 } // namespace ny::infra::windows
