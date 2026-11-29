@@ -45,6 +45,8 @@ namespace ny::ui::viewmodels {
             QString vramTotal;
             QString vramUsed;
             QString fanRpm;
+            QString hotspot;
+            QString voltage;
         };
 
         struct MemoryViewData final {

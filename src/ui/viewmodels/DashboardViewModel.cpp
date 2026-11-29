@@ -155,6 +155,10 @@ namespace ny::ui::viewmodels {
             gpuView.fanRpm = gpu.fanRpm.has_value()
                 ? QString("%1 RPM").arg(QString::number(gpu.fanRpm.value()))
                 : QStringLiteral("Indisponivel");
+            gpuView.hotspot = formatOptionalFloat(gpu.hotspotTemperatureCelsius, "C", 1);
+            gpuView.voltage = gpu.coreVoltageMilliVolts.has_value()
+                ? QString("%1 mV").arg(QString::number(gpu.coreVoltageMilliVolts.value()))
+                : QStringLiteral("Indisponivel");
             m_gpuData.push_back(gpuView);
         }
 
@@ -169,6 +173,8 @@ namespace ny::ui::viewmodels {
             unavailableGpu.vramTotal = QStringLiteral("Indisponivel");
             unavailableGpu.vramUsed = QStringLiteral("Indisponivel");
             unavailableGpu.fanRpm = QStringLiteral("Indisponivel");
+            unavailableGpu.hotspot = QStringLiteral("Indisponivel");
+            unavailableGpu.voltage = QStringLiteral("Indisponivel");
             m_gpuData.push_back(unavailableGpu);
         }
     }
