@@ -58,12 +58,15 @@ namespace ny::infra::windows::reader {
         }
 
         double totalMHz = 0.0;
+        double totalMaxMHz = 0.0;
 
         for (const auto& cpu : buffer) {
             totalMHz += static_cast<double>(cpu.CurrentMhz);
+            totalMaxMHz += static_cast<double>(cpu.MaxMhz);
         }
 
         sample.currentMHz = totalMHz / cpuCount;
+        sample.maxMHz = totalMaxMHz / cpuCount;
 
         return sample;
     }

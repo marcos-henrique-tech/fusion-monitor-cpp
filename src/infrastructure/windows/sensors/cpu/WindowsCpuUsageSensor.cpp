@@ -15,9 +15,73 @@
 #include "windows/readers/cpu/SystemTimesReader.hpp"
 #include "windows/readers/cpu/LogicalProcessorReader.hpp"
 
+#include <algorithm>
+
 namespace ny::infra::windows::sensor {
 
+    namespace {
+        double busyPercent(std::uint64_t deltaIdle, std::uint64_t deltaTotal) {
+            if (deltaTotal == 0 || deltaIdle > deltaTotal) {
+                return 0.0;
+            }
+            const double usage = (static_cast<double>(deltaTotal - deltaIdle) /
+                                  static_cast<double>(deltaTotal)) * 100.0;
+            return std::clamp(usage, 0.0, 100.0);
+        }
+    } // namespace
+
     void WindowsCpuUsageSensor::update()
+    {
+        if (updatePerProcessor()) {
+            return;
+        }
+        updateFromSystemTimes();
+    }
+
+    /**
+     * Uso real por processador lógico (equivalente a /proc/stat por CPU).
+     * O total é calculado a partir da soma de todos os processadores.
+     */
+    bool WindowsCpuUsageSensor::updatePerProcessor()
+    {
+        reader::ProcessorTimesReader timesReader;
+        const auto samplesOpt = timesReader.read();
+        if (!samplesOpt.has_value() || samplesOpt->empty()) {
+            return false;
+        }
+
+        const auto& samples = samplesOpt.value();
+
+        if (m_previousPerCpu.size() != samples.size()) {
+            // Primeira amostra (ou mudança de topologia): só armazena.
+            m_previousPerCpu = samples;
+            m_perThreadUsage.assign(samples.size(), 0.0);
+            m_totalUsage = 0.0;
+            return true;
+        }
+
+        std::uint64_t sumIdle = 0;
+        std::uint64_t sumTotal = 0;
+        m_perThreadUsage.resize(samples.size());
+
+        for (std::size_t i = 0; i < samples.size(); ++i) {
+            const std::uint64_t deltaIdle = samples[i].idle - m_previousPerCpu[i].idle;
+            const std::uint64_t deltaTotal = samples[i].total - m_previousPerCpu[i].total;
+
+            m_perThreadUsage[i] = busyPercent(deltaIdle, deltaTotal);
+            sumIdle += deltaIdle;
+            sumTotal += deltaTotal;
+        }
+
+        m_totalUsage = busyPercent(sumIdle, sumTotal);
+        m_previousPerCpu = samples;
+        return true;
+    }
+
+    /**
+     * Fallback: GetSystemTimes (apenas uso total; replica nos threads).
+     */
+    void WindowsCpuUsageSensor::updateFromSystemTimes()
     {
         reader::SystemTimesReader timesReader;
         reader::LogicalProcessorReader topologyReader;
@@ -32,6 +96,7 @@ namespace ny::infra::windows::sensor {
         }
 
         const auto [coreCount, threadCount] = topoOpt.value();
+        (void)coreCount;
 
         const std::uint64_t idle = sample.idle;
         const std::uint64_t total = sample.total;
@@ -45,22 +110,7 @@ namespace ny::infra::windows::sensor {
             return;
         }
 
-        const std::uint64_t deltaIdle = idle - m_previousIdle;
-        const std::uint64_t deltaTotal = total - m_previousTotal;
-
-        if (deltaTotal == 0) {
-            m_totalUsage = 0.0;
-        }
-        else {
-            double usage =
-                (static_cast<double>(deltaTotal - deltaIdle) /
-                    static_cast<double>(deltaTotal)) * 100.0;
-
-            if (usage < 0.0) usage = 0.0;
-            if (usage > 100.0) usage = 100.0;
-
-            m_totalUsage = usage;
-        }
+        m_totalUsage = busyPercent(idle - m_previousIdle, total - m_previousTotal);
 
         m_previousIdle = idle;
         m_previousTotal = total;

@@ -113,6 +113,10 @@ if(WIN32)
             windows/readers/cpu/PdhCpuReader.hpp
             windows/readers/cpu/ProcessorPowerReader.cpp
             windows/readers/cpu/ProcessorPowerReader.hpp
+            windows/readers/cpu/PdhProcessorFrequencyReader.cpp
+            windows/readers/cpu/PdhProcessorFrequencyReader.hpp
+            windows/readers/cpu/ProcessorTimesReader.cpp
+            windows/readers/cpu/ProcessorTimesReader.hpp
             windows/readers/cpu/RegistryCpuReader.cpp
             windows/readers/cpu/RegistryCpuReader.hpp
             windows/readers/cpu/LogicalProcessorReader.cpp
@@ -129,6 +133,9 @@ if(WIN32)
             windows/readers/cpu/ThermGuardCpuReader.hpp
             windows/readers/cpu/ThermGuardIoctls.hpp
     )
+
+    # pdh: contadores de desempenho (frequência atual por CPU)
+    target_link_libraries(ny_infrastructure PRIVATE pdh)
 
 endif()
 
