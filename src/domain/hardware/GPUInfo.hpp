@@ -31,6 +31,9 @@ namespace ny::domain::hardware
         std::optional<float> temperatureCelsius;
         std::optional<std::uint32_t> frequencyMHz;
         std::optional<float> powerWatts;
+        std::optional<float> hotspotTemperatureCelsius;   // junção/hotspot (quando disponível)
+        std::optional<std::uint32_t> fanRpm;
+        std::optional<std::uint32_t> coreVoltageMilliVolts;
 
         // Driver
         std::string driverVersion;                  // "22.40.1", etc.

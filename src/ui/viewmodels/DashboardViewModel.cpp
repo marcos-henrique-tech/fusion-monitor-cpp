@@ -144,7 +144,9 @@ namespace ny::ui::viewmodels {
                     .arg(QString::number(gpu.vramTotalGB))
                 : QStringLiteral("Indisponivel");
             gpuView.vramUsed = formatOptionalUInt64(gpu.vramUsedMB, "MB");
-            gpuView.fanRpm = QStringLiteral("Indisponivel");
+            gpuView.fanRpm = gpu.fanRpm.has_value()
+                ? QString("%1 RPM").arg(QString::number(gpu.fanRpm.value()))
+                : QStringLiteral("Indisponivel");
             m_gpuData.push_back(gpuView);
         }
 
