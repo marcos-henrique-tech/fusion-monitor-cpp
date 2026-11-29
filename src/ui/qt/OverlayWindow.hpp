@@ -51,9 +51,13 @@ protected:
 
 private:
     void buildUi();
-    void refreshContent();
+    void rebuildCardsIfNeeded();      ///< recria cards só quando a configuração muda
+    void refreshContent();            ///< atualiza textos no lugar (sem destruir widgets)
+    void updateGeometryIfNeeded();    ///< resize/move só quando realmente mudou
     void syncVisibility();
     void applyPassiveVisibility(bool active);
+    void keepOnTop();                 ///< Windows: SetWindowPos(HWND_TOPMOST, NOACTIVATE)
+    static void setTextIfChanged(QLabel* label, const QString& text);
     void moveToConfiguredPosition();
     void updateHistory();
     [[nodiscard]] QScreen* targetScreen() const;
@@ -77,7 +81,22 @@ private:
     QLabel* m_subtitleLabel{ nullptr };
     QLabel* m_modeBadge{ nullptr };
     QGridLayout* m_metricsLayout{ nullptr };
+
+    struct MetricCardWidgets {
+        QString id;
+        QWidget* card{ nullptr };
+        QLabel* title{ nullptr };
+        QLabel* value{ nullptr };
+        QLabel* trend{ nullptr };
+    };
+    QVector<MetricCardWidgets> m_cards;
+    QLabel* m_emptyLabel{ nullptr };
+    QLabel* m_hookBanner{ nullptr };
+    QString m_layoutSignature;
+    QString m_badgeKey;
+
     bool m_isMapped{ false };
+    bool m_overlayVisible{ false };   ///< true = na tela (não apenas mapeado fora dela)
     QTimer m_raiseTimer;
 };
 
