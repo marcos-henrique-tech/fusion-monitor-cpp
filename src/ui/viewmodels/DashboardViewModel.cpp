@@ -112,7 +112,15 @@ namespace ny::ui::viewmodels {
         m_cpuData.temperature = cpu.temperatureCelsius > 0.0
             ? QString("%1 C").arg(QString::number(cpu.temperatureCelsius, 'f', 1))
             : QStringLiteral("Indisponivel");
-        m_cpuData.fanRpm = QStringLiteral("Indisponivel");
+        // Fan da CPU: lida do Super I/O (PawnIO) ou do LHM; a primeira é a da CPU quando identificada.
+        if (!cpu.fans.empty()) {
+            m_cpuData.fanRpm = QString("%1 RPM").arg(cpu.fans.front().rpm);
+        } else {
+            m_cpuData.fanRpm = QStringLiteral("Indisponivel");
+        }
+        m_cpuData.power = cpu.powerWatts.has_value()
+            ? QString("%1 W").arg(QString::number(cpu.powerWatts.value(), 'f', 1))
+            : QStringLiteral("Indisponivel");
 
         const auto& memory = result.snapshot->memory;
         m_memoryData.usage = QString("%1 %").arg(QString::number(memory.usagePercent(), 'f', 1));

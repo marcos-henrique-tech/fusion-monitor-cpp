@@ -32,6 +32,7 @@ namespace ny::ui::viewmodels {
             QString usage;
             QString temperature;
             QString fanRpm;
+            QString power;
         };
 
         struct GpuViewData final {
