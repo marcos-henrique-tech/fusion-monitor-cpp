@@ -3,6 +3,11 @@ add_library(ny_domain INTERFACE
         hardware/GPUInfo.hpp
         hardware/MemoryInfo.hpp
 
+        frame/FrameMetricsInfo.hpp
+
+        metrics/IMetricsPublisher.hpp
+        metrics/MetricsSnapshot.hpp
+
         providers/CPUProvider.hpp
         providers/GPUProvider.hpp
         providers/MemoryProvider.hpp
