@@ -24,3 +24,44 @@ target_include_directories(ny_fusion_monitor
         PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
 )
+
+# ============================================================
+# WINDOWS: módulos PawnIO (opcional)
+# ============================================================
+# Baixa os módulos assinados IntelMSR.bin e LpcIO.bin (projeto PawnIO.Modules,
+# LGPL-2.1) e copia para <bin>/pawnio/. Isso NÃO instala o driver PawnIO:
+# sem o driver (PawnIO_setup.exe, instalado pelo usuário) os módulos são ignorados.
+if(WIN32)
+    option(NY_FETCH_PAWNIO_MODULES "Baixar os modulos PawnIO (IntelMSR/LpcIO) para bin/pawnio" ON)
+    if(NY_FETCH_PAWNIO_MODULES)
+        set(NY_PAWNIO_MODULES_VERSION "0.2.12")
+        set(NY_PAWNIO_MODULES_SHA256 "09698897ce19b92f1043a2e322cfcf0b1fe823e0b576971b178a65244fb0af9d")
+        set(_pawnio_dir "${CMAKE_BINARY_DIR}/_deps/pawnio-modules/${NY_PAWNIO_MODULES_VERSION}")
+        set(_pawnio_zip "${_pawnio_dir}/release.zip")
+        if(NOT EXISTS "${_pawnio_dir}/IntelMSR.bin" OR NOT EXISTS "${_pawnio_dir}/LpcIO.bin")
+            string(REPLACE "." "_" _pawnio_ver_us "${NY_PAWNIO_MODULES_VERSION}")
+            file(DOWNLOAD
+                "https://github.com/namazso/PawnIO.Modules/releases/download/${NY_PAWNIO_MODULES_VERSION}/release_${_pawnio_ver_us}.zip"
+                "${_pawnio_zip}"
+                EXPECTED_HASH SHA256=${NY_PAWNIO_MODULES_SHA256}
+                STATUS _pawnio_status)
+            list(GET _pawnio_status 0 _pawnio_code)
+            if(_pawnio_code EQUAL 0)
+                file(ARCHIVE_EXTRACT INPUT "${_pawnio_zip}" DESTINATION "${_pawnio_dir}"
+                     PATTERNS IntelMSR.bin LpcIO.bin COPYING)
+                file(REMOVE "${_pawnio_zip}")
+            else()
+                message(WARNING "[PawnIO] Falha ao baixar os modulos: ${_pawnio_status}")
+            endif()
+        endif()
+        if(EXISTS "${_pawnio_dir}/IntelMSR.bin" AND EXISTS "${_pawnio_dir}/LpcIO.bin")
+            add_custom_command(TARGET ny_fusion_monitor POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:ny_fusion_monitor>/pawnio"
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                        "${_pawnio_dir}/IntelMSR.bin" "${_pawnio_dir}/LpcIO.bin" "${_pawnio_dir}/COPYING"
+                        "$<TARGET_FILE_DIR:ny_fusion_monitor>/pawnio/"
+                VERBATIM)
+            message(STATUS "[PawnIO] Modulos ${NY_PAWNIO_MODULES_VERSION} serao copiados para bin/pawnio")
+        endif()
+    endif()
+endif()

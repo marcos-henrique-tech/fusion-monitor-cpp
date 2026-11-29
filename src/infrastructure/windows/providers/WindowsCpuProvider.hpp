@@ -31,17 +31,20 @@
 #include "windows/sensors/cpu/WindowsCpuFrequencySensor.hpp"
 #include "windows/sensors/cpu/WindowsCpuUsageSensor.hpp"
 #include "windows/sensors/cpu/WindowsCpuTemperatureSensor.hpp"
+#include "windows/lowlevel/CpuLowLevelService.hpp"
 
 namespace ny::infra::windows {
 
     class WindowsCPUProvider final : public ny::domain::providers::CPUProvider {
     public:
         WindowsCPUProvider();
+        explicit WindowsCPUProvider(std::shared_ptr<ny::infra::windows::lowlevel::CpuLowLevelService> lowLevel);
         WindowsCPUProvider(
             std::unique_ptr<ny::infra::windows::sensor::WindowsCpuInfoSensor> infoSensor,
             std::unique_ptr<ny::infra::common::ICpuFrequencySensor> frequencySensor,
             std::unique_ptr<ny::infra::common::ICpuUsageSensor> usageSensor,
-            std::unique_ptr<ny::infra::common::ICpuTemperatureSensor> temperatureSensor
+            std::unique_ptr<ny::infra::common::ICpuTemperatureSensor> temperatureSensor,
+            std::shared_ptr<ny::infra::windows::lowlevel::CpuLowLevelService> lowLevel = nullptr
         );
 
         ~WindowsCPUProvider() override = default;
@@ -53,6 +56,8 @@ namespace ny::infra::windows {
         std::unique_ptr<ny::infra::common::ICpuFrequencySensor> m_frequencySensor;
         std::unique_ptr<ny::infra::common::ICpuUsageSensor> m_usageSensor;
         std::unique_ptr<ny::infra::common::ICpuTemperatureSensor> m_temperatureSensor;
+        /// Temperatura DTS, consumo RAPL e fans (driver/LHM), se houver alguma rota disponível.
+        std::shared_ptr<ny::infra::windows::lowlevel::CpuLowLevelService> m_lowLevel;
     };
 
 } // namespace ny::infra::windows

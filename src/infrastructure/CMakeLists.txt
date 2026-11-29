@@ -135,11 +135,25 @@ if(WIN32)
             windows/readers/cpu/ThermGuardCpuReader.cpp
             windows/readers/cpu/ThermGuardCpuReader.hpp
             windows/readers/cpu/ThermGuardIoctls.hpp
+
+            # Sensores de baixo nível (temperatura DTS, consumo RAPL, fans Super I/O)
+            windows/lowlevel/ICpuLowLevelBackend.hpp
+            windows/lowlevel/CpuLowLevelService.cpp
+            windows/lowlevel/CpuLowLevelService.hpp
+            windows/lowlevel/CpuTopology.cpp
+            windows/lowlevel/CpuTopology.hpp
+            windows/lowlevel/ThermGuardBackend.cpp
+            windows/lowlevel/ThermGuardBackend.hpp
+            windows/lowlevel/PawnIoBackend.cpp
+            windows/lowlevel/PawnIoBackend.hpp
+            windows/lowlevel/LhmWmiBackend.cpp
+            windows/lowlevel/LhmWmiBackend.hpp
     )
 
     # pdh: contadores de desempenho (frequência atual por CPU)
     # dxgi: identificação da GPU (nome, VRAM, driver)
-    target_link_libraries(ny_infrastructure PRIVATE pdh dxgi)
+    # wbemuuid/ole32/oleaut32: WMI (zona térmica ACPI e LibreHardwareMonitor)
+    target_link_libraries(ny_infrastructure PRIVATE pdh dxgi wbemuuid ole32 oleaut32)
 
     target_sources(ny_infrastructure PRIVATE
             windows/readers/gpu/DxgiAdapterReader.cpp

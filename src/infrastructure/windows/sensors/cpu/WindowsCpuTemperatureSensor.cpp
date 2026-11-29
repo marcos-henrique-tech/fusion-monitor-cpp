@@ -12,11 +12,12 @@
  * @date 12/02/2026
  */
 #include "WindowsCpuTemperatureSensor.hpp"
-#include "../include/ny/log/Logger.hpp"
-#include "windows/readers/cpu/KernelCpuTempReader.hpp"
+#include "ny/log/Logger.hpp"
+#include "windows/lowlevel/CpuLowLevelService.hpp"
 #include "windows/readers/cpu/WmiTemperatureReader.hpp"
 #include "windows/readers/cpu/LogicalProcessorReader.hpp"
-#include "windows/readers/cpu/ThermGuardCpuReader.hpp"
+
+#include <numeric>
 #include <optional>
 
 namespace ny::infra::windows::sensor {
@@ -24,114 +25,83 @@ namespace ny::infra::windows::sensor {
     using ny::log::Logger;
     using namespace ny::infra::windows::reader;
 
+    namespace {
+        // A zona térmica ACPI quase nunca existe em desktops; não insistir a cada ciclo.
+        constexpr auto kWmiRetryInterval = std::chrono::seconds(60);
+    }
+
+    WindowsCpuTemperatureSensor::WindowsCpuTemperatureSensor()
+        : m_service(std::make_shared<ny::infra::windows::lowlevel::CpuLowLevelService>())
+        , m_ownsService(true) {
+    }
+
+    WindowsCpuTemperatureSensor::WindowsCpuTemperatureSensor(
+        std::shared_ptr<ny::infra::windows::lowlevel::CpuLowLevelService> service)
+        : m_service(std::move(service))
+        , m_ownsService(false) {
+    }
+
+    WindowsCpuTemperatureSensor::~WindowsCpuTemperatureSensor() = default;
+
     void WindowsCpuTemperatureSensor::update() {
 
-        Logger::log(ny::log::Level::Debug,
-            "WindowsCpuTemperatureSensor", "update() start");
-
-        LogicalProcessorReader topoReader;
-        auto topoOpt = topoReader.readCoreAndThreadCount();
-        int coreCount = topoOpt.has_value() ? topoOpt->first : 0;
-
-        // ============================================================
-        // 1) PRIORIDADE: THERMGUARD DRIVER
-        // ============================================================
-
-        ThermGuardCpuReader tgReader;
-        auto tgTempOpt = tgReader.readTemperatureCelsius(-1);
-
-        if (tgTempOpt.has_value()) {
-
-            double temp = tgTempOpt.value();
-
-            Logger::log(ny::log::Level::Info,
-                "WindowsCpuTemperatureSensor",
-                "Temperature obtained from ThermGuard driver: "
-                + std::to_string(temp));
-
-            m_averageTemperature = temp;
-            m_perCoreTemperatures.assign(coreCount > 0 ? coreCount : 1, temp);
-
-            Logger::log(ny::log::Level::Debug,
-                "WindowsCpuTemperatureSensor",
-                "update() end (thermguard)");
-
-            return;
-        }
-
-        Logger::log(ny::log::Level::Debug,
-            "WindowsCpuTemperatureSensor",
-            "ThermGuard unavailable, trying kernel driver");
-
-        // ============================================================
-        // 2) Kernel Reader
-        // ============================================================
-
-        auto packageTempOpt = KernelCpuTempReader::readTemperatureCelsius(-1);
-
-        if (packageTempOpt.has_value()) {
-
-            double pkg = packageTempOpt.value();
-
-            Logger::log(ny::log::Level::Info,
-                "WindowsCpuTemperatureSensor",
-                "Kernel package temp = " + std::to_string(pkg));
-
-            m_averageTemperature = pkg;
-            m_perCoreTemperatures.assign(coreCount > 0 ? coreCount : 1, pkg);
-
-            Logger::log(ny::log::Level::Debug,
-                "WindowsCpuTemperatureSensor",
-                "update() end (kernel)");
-
-            return;
-        }
-
-        Logger::log(ny::log::Level::Debug,
-            "WindowsCpuTemperatureSensor",
-            "Kernel unavailable, trying WMI");
-
-        // ============================================================
-        // 3) WMI Fallback
-        // ============================================================
-
-        WmiTemperatureReader wmi;
-        auto wmiTempOpt = wmi.readTemperatureCelsius();
-
-        if (wmiTempOpt.has_value()) {
-
-            double t = wmiTempOpt.value();
-
-            Logger::log(ny::log::Level::Info,
-                "WindowsCpuTemperatureSensor",
-                "WMI temp = " + std::to_string(t));
-
-            m_averageTemperature = t;
-            m_perCoreTemperatures.assign(coreCount > 0 ? coreCount : 1, t);
-
-            Logger::log(ny::log::Level::Debug,
-                "WindowsCpuTemperatureSensor",
-                "update() end (wmi)");
-
-            return;
+        if (m_coreCount <= 0) {
+            LogicalProcessorReader topoReader;
+            if (auto topo = topoReader.readCoreAndThreadCount(); topo.has_value()) {
+                m_coreCount = topo->first;
+            }
         }
 
         // ============================================================
-        // 4) No source
+        // 1) Backends de baixo nível (ThermGuard -> PawnIO -> LHM)
         // ============================================================
 
-        Logger::log(ny::log::Level::Warn,
-            "WindowsCpuTemperatureSensor",
-            "No temperature source available; setting 0.0");
+        if (m_service) {
+            if (m_ownsService) {
+                m_service->update();
+            }
+            const auto sample = m_service->sample();
+            if (sample.hasTemperature()) {
+                const auto& cores = sample.coreTemperaturesCelsius;
+                if (sample.packageTemperatureCelsius.has_value()) {
+                    m_averageTemperature = *sample.packageTemperatureCelsius;
+                } else {
+                    m_averageTemperature = std::accumulate(cores.begin(), cores.end(), 0.0)
+                        / static_cast<double>(cores.size());
+                }
+                if (!cores.empty()) {
+                    m_perCoreTemperatures = cores;
+                } else {
+                    m_perCoreTemperatures.assign(m_coreCount > 0 ? m_coreCount : 1, m_averageTemperature);
+                }
+                return;
+            }
+        }
+
+        // ============================================================
+        // 2) WMI (zona térmica ACPI)
+        // ============================================================
+
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= m_nextWmiAttempt) {
+            WmiTemperatureReader wmi;
+            if (auto wmiTemp = wmi.readTemperatureCelsius(); wmiTemp.has_value()) {
+                m_averageTemperature = *wmiTemp;
+                m_perCoreTemperatures.assign(m_coreCount > 0 ? m_coreCount : 1, *wmiTemp);
+                return;
+            }
+            m_nextWmiAttempt = now + kWmiRetryInterval;
+            Logger::log(ny::log::Level::Debug, "WindowsCpuTemperatureSensor",
+                "Nenhuma fonte de temperatura disponível (sem driver/LHM e sem zona térmica ACPI)");
+        }
+
+        // ============================================================
+        // 3) Sem fonte
+        // ============================================================
 
         m_averageTemperature = 0.0;
         m_perCoreTemperatures.clear();
-
-        Logger::log(ny::log::Level::Debug,
-            "WindowsCpuTemperatureSensor",
-            "update() end (none)");
     }
-
 
     double WindowsCpuTemperatureSensor::readAverageTemperatureCelsius() const {
         return m_averageTemperature;
