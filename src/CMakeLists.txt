@@ -26,6 +26,18 @@ target_include_directories(ny_fusion_monitor
 )
 
 # ============================================================
+# WINDOWS: aviso de licença do Intel PresentMon (MIT) junto do binário
+# ============================================================
+if(WIN32 AND NY_PRESENTMON_LICENSE_FILE AND EXISTS "${NY_PRESENTMON_LICENSE_FILE}")
+    add_custom_command(TARGET ny_fusion_monitor POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:ny_fusion_monitor>/licenses"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${NY_PRESENTMON_LICENSE_FILE}"
+                "$<TARGET_FILE_DIR:ny_fusion_monitor>/licenses/PresentMon-LICENSE.txt"
+        VERBATIM)
+endif()
+
+# ============================================================
 # WINDOWS: módulos PawnIO (opcional)
 # ============================================================
 # Baixa os módulos assinados IntelMSR.bin e LpcIO.bin (projeto PawnIO.Modules,

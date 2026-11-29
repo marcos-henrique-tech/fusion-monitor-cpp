@@ -20,6 +20,8 @@ target_sources(ny_infrastructure PRIVATE
         common/gpu/IGpuUtilizationSensor.hpp
         common/gpu/IGpuSensor.hpp
         common/IMemorySensor.hpp
+        common/frame/IFrameMetricsBackend.hpp
+        common/frame/FrameMetricsBackendFactory.cpp
 
         stub/factory/StubProviderFactory.cpp
         stub/factory/StubProviderFactory.hpp
@@ -154,6 +156,126 @@ if(WIN32)
     # dxgi: identificação da GPU (nome, VRAM, driver)
     # wbemuuid/ole32/oleaut32: WMI (zona térmica ACPI e LibreHardwareMonitor)
     target_link_libraries(ny_infrastructure PRIVATE pdh dxgi wbemuuid ole32 oleaut32)
+
+    # --------------------------------------------------------
+    # FPS / frametime / API gráfica: Intel PresentMon (PresentData, MIT)
+    # --------------------------------------------------------
+    # Usa a biblioteca PresentData EM PROCESSO (sessão ETW realtime própria).
+    # NÃO usa nem instala o PresentMonService. Os fontes MIT são baixados no
+    # configure (commit fixo da tag v2.6.0) para o diretório de build e nunca
+    # são versionados. Os headers de CommonUtilities que puxariam o SDK/serviço
+    # são substituídos por shims mínimos (windows/frame/presentmon_shim).
+    # Em runtime: administrador ou grupo "Usuários de log de desempenho".
+    option(NY_ENABLE_PRESENTMON "FPS/frametime via Intel PresentMon PresentData (ETW em processo, MIT)" ON)
+
+    target_sources(ny_infrastructure PRIVATE
+            windows/frame/ProcessGraphicsApiDetector.cpp
+            windows/frame/ProcessGraphicsApiDetector.hpp
+    )
+
+    if(NY_ENABLE_PRESENTMON)
+        set(NY_PRESENTMON_VERSION "2.6.0")
+        set(NY_PRESENTMON_COMMIT  "e13fce6acdb55a808fd8318175a56863e532d95f")
+        set(NY_PRESENTMON_URL     "https://raw.githubusercontent.com/GameTechDev/PresentMon/${NY_PRESENTMON_COMMIT}")
+        set(NY_PRESENTMON_ROOT    "${CMAKE_BINARY_DIR}/_deps/presentmon/${NY_PRESENTMON_COMMIT}")
+
+        set(NY_PRESENTDATA_SOURCES
+            Debug.cpp GpuTrace.cpp InterPresentActivity.cpp NvidiaTraceConsumer.cpp
+            PresentMonTraceConsumer.cpp PresentMonTraceSession.cpp TraceConsumer.cpp TraceLogging.cpp)
+        set(NY_PRESENTMON_FILES
+            LICENSE.txt
+            IntelPresentMon/CommonUtilities/Meta.h
+            IntelPresentMon/CommonUtilities/Hash.h
+            IntelPresentMon/CommonUtilities/Hash.cpp
+            IntelPresentMon/CommonUtilities/SampleStatistics.h
+            PresentData/ConsoleAdapter.h
+            PresentData/Debug.hpp
+            PresentData/GpuTrace.hpp
+            PresentData/IFilterBuildListener.h
+            PresentData/InterPresentActivity.hpp
+            PresentData/NvidiaTraceConsumer.hpp
+            PresentData/PresentEventEnums.hpp
+            PresentData/PresentMonTraceConsumer.hpp
+            PresentData/PresentMonTraceSession.hpp
+            PresentData/TraceConsumer.hpp
+            PresentData/TraceLogging.h
+            PresentData/ETW/Intel_PresentMon.h
+            PresentData/ETW/Microsoft_Windows_D3D9.h
+            PresentData/ETW/Microsoft_Windows_DXGI.h
+            PresentData/ETW/Microsoft_Windows_Direct3D12.h
+            PresentData/ETW/Microsoft_Windows_Dwm_Core.h
+            PresentData/ETW/Microsoft_Windows_Dwm_Core_Win7.h
+            PresentData/ETW/Microsoft_Windows_DxgKrnl.h
+            PresentData/ETW/Microsoft_Windows_DxgKrnl_Win7.h
+            PresentData/ETW/Microsoft_Windows_EventMetadata.h
+            PresentData/ETW/Microsoft_Windows_Kernel_Process.h
+            PresentData/ETW/Microsoft_Windows_Win32k.h
+            PresentData/ETW/NT_Process.h
+            PresentData/ETW/NV_DD.h
+            PresentData/ETW/Nvidia_PCL.h
+        )
+        foreach(_pd_src IN LISTS NY_PRESENTDATA_SOURCES)
+            list(APPEND NY_PRESENTMON_FILES "PresentData/${_pd_src}")
+        endforeach()
+
+        set(NY_PRESENTMON_OK TRUE)
+        foreach(_pm_file IN LISTS NY_PRESENTMON_FILES)
+            set(_pm_dst "${NY_PRESENTMON_ROOT}/${_pm_file}")
+            if(NOT EXISTS "${_pm_dst}")
+                file(DOWNLOAD "${NY_PRESENTMON_URL}/${_pm_file}" "${_pm_dst}.part"
+                     STATUS _pm_status TLS_VERIFY ON)
+                list(GET _pm_status 0 _pm_code)
+                if(NOT _pm_code EQUAL 0)
+                    file(REMOVE "${_pm_dst}.part")
+                    message(WARNING "[PresentMon] Falha ao baixar ${_pm_file}: ${_pm_status}. "
+                                    "FPS/frametime no Windows desativados (use -DNY_ENABLE_PRESENTMON=OFF para nao tentar).")
+                    set(NY_PRESENTMON_OK FALSE)
+                    break()
+                endif()
+                file(RENAME "${_pm_dst}.part" "${_pm_dst}")
+            endif()
+        endforeach()
+
+        if(NY_PRESENTMON_OK)
+            # Shims (nossos, GPL-3) no lugar de log/Log.h, Exception.h, PrecisionWaiter.h e win/WinAPI.h.
+            set(_pm_shim "${CMAKE_CURRENT_SOURCE_DIR}/windows/frame/presentmon_shim")
+            configure_file("${_pm_shim}/log/Log.h"
+                           "${NY_PRESENTMON_ROOT}/IntelPresentMon/CommonUtilities/log/Log.h" COPYONLY)
+            configure_file("${_pm_shim}/Exception.h"
+                           "${NY_PRESENTMON_ROOT}/IntelPresentMon/CommonUtilities/Exception.h" COPYONLY)
+            configure_file("${_pm_shim}/PrecisionWaiter.h"
+                           "${NY_PRESENTMON_ROOT}/IntelPresentMon/CommonUtilities/PrecisionWaiter.h" COPYONLY)
+            configure_file("${_pm_shim}/win/WinAPI.h"
+                           "${NY_PRESENTMON_ROOT}/IntelPresentMon/CommonUtilities/win/WinAPI.h" COPYONLY)
+
+            set(_pd_files "")
+            foreach(_pd_src IN LISTS NY_PRESENTDATA_SOURCES)
+                list(APPEND _pd_files "${NY_PRESENTMON_ROOT}/PresentData/${_pd_src}")
+            endforeach()
+            add_library(ny_presentdata STATIC ${_pd_files}
+                    "${NY_PRESENTMON_ROOT}/IntelPresentMon/CommonUtilities/Hash.cpp"
+                    "${_pm_shim}/PresentDataLogSink.cpp")
+            target_include_directories(ny_presentdata
+                    PRIVATE "${NY_PRESENTMON_ROOT}/IntelPresentMon/CommonUtilities"
+                    SYSTEM PUBLIC "${NY_PRESENTMON_ROOT}/PresentData")
+            target_compile_definitions(ny_presentdata PRIVATE
+                    _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000000 WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+            # Código de terceiros: sem avisos do /W4 global
+            target_compile_options(ny_presentdata PRIVATE /w /utf-8)
+            target_link_libraries(ny_presentdata PUBLIC tdh advapi32)
+
+            target_sources(ny_infrastructure PRIVATE
+                    windows/frame/PresentMonFrameBackend.cpp
+                    windows/frame/PresentMonFrameBackend.hpp
+            )
+            target_link_libraries(ny_infrastructure PRIVATE ny_presentdata)
+            target_compile_definitions(ny_infrastructure PRIVATE NY_HAS_PRESENTMON=1)
+            # Aviso de licença MIT do PresentMon acompanha o binário (bin/<cfg>/licenses/)
+            set(NY_PRESENTMON_LICENSE_FILE "${NY_PRESENTMON_ROOT}/LICENSE.txt" PARENT_SCOPE)
+            message(STATUS "[PresentMon] PresentData ${NY_PRESENTMON_VERSION} (${NY_PRESENTMON_COMMIT}) "
+                           "embutido: FPS/frametime via ETW em processo, sem servico")
+        endif()
+    endif()
 
     target_sources(ny_infrastructure PRIVATE
             windows/readers/gpu/DxgiAdapterReader.cpp
