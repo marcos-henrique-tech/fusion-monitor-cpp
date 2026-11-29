@@ -19,6 +19,12 @@
  *
  * Detecção de API gráfica:
  *   /proc/{pid}/maps → DXVK/VKD3D/Vulkan/OpenGL
+ *
+ * Windows — backend de plataforma (IFrameMetricsBackend):
+ *   PresentMonFrameBackend (Intel PresentData, ETW realtime em processo, sem
+ *   serviço). API gráfica = runtime do PresentMon + módulos do processo
+ *   (EnumProcessModulesEx). Sem privilégio ETW os valores ficam vazios e
+ *   statusText explica o motivo; nova tentativa a cada 30 s.
  */
 #ifndef NY_FUSION_MONITOR_FRAME_METRICS_SERVICE_HPP
 #define NY_FUSION_MONITOR_FRAME_METRICS_SERVICE_HPP
@@ -28,6 +34,12 @@
 #include <QSet>
 #include <QString>
 #include <QTimer>
+
+#include <memory>
+
+namespace ny::infra::common::frame {
+class IFrameMetricsBackend;
+}
 
 #if defined(Q_OS_LINUX) && defined(NY_HAS_XCB_PRESENT)
 #  include <xcb/xcb.h>
@@ -43,8 +55,14 @@ public:
     struct FrameMetrics final {
         float   fps{0.0f};
         float   frameTimeMs{0.0f};
+        float   frameTimeP99Ms{0.0f};   ///< 99º percentil (0 = indisponível)
         QString graphicsApi;
-        bool    hookActive{false};  ///< true quando FPS vem do hook LD_PRELOAD
+        bool    hookActive{false};  ///< true quando a captura está ativa (hook LD_PRELOAD ou PresentMon/ETW)
+        qint64  processId{0};
+        QString processName;        ///< executável que apresenta (Windows)
+        QString presentMode;        ///< modo de apresentação (Windows/PresentMon)
+        QString source;             ///< "PresentMon/ETW", "LD_PRELOAD hook", "XCB Present"
+        QString statusText;         ///< motivo quando a captura está indisponível
     };
 
     explicit FrameMetricsService(QObject* parent = nullptr);
@@ -72,6 +90,14 @@ private slots:
 
 private:
     [[nodiscard]] QString detectApi(qint64 pid) const;
+
+    // ── Backend de plataforma (Windows: PresentMon) ──────────────────────────
+    bool ensurePlatformBackend();   ///< cria/inicia; false = plataforma sem backend
+    void pollPlatformBackend();     ///< publica a amostra mais recente
+    std::unique_ptr<ny::infra::common::frame::IFrameMetricsBackend> m_backend;
+    bool    m_backendChecked{false};
+    int     m_backendRetryTicks{0};
+    QString m_lastBackendStatus;
 
     // ── Hook LD_PRELOAD (mecanismo 1) ────────────────────────────────────────
     bool tryOpenHook();       ///< tenta abrir /tmp/.ny_fps_hook para o PID atual

@@ -63,6 +63,9 @@ namespace ny::ui::viewmodels {
         [[nodiscard]] MemoryViewData memoryData() const;
         [[nodiscard]] QString statusText() const;
         [[nodiscard]] const QList<GpuViewData>& gpusData() const;
+        [[nodiscard]] std::shared_ptr<ny::application::services::MetricsHub> metricsHub() const {
+            return m_backendService ? m_backendService->metricsHub() : nullptr;
+        }
 
     signals:
         void dashboardUpdated();

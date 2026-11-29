@@ -306,6 +306,10 @@ void MainWindow::wireSignals() {
             if (m_overlayWindow) {
                 m_overlayWindow->setRuntimeState(m_overlayRuntimeController->currentState());
             }
+            // Métricas de frame → snapshot agregado (base do modo em segundo plano / app mobile)
+            if (const auto hub = m_viewModel->metricsHub()) {
+                hub->updateFrameMetrics(m_overlayRuntimeController->frameMetricsInfo());
+            }
         }
     );
 }

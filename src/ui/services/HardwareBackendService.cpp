@@ -20,7 +20,8 @@ using PlatformProviderFactory = ny::infra::windows::WindowsProviderFactory;
 
 namespace ny::ui::services {
 
-    HardwareBackendService::HardwareBackendService() {
+    HardwareBackendService::HardwareBackendService()
+        : m_metricsHub(std::make_shared<ny::application::services::MetricsHub>()) {
         PlatformProviderFactory providerFactory;
         m_cpuProvider = providerFactory.createCpuProvider();
         m_memoryProvider = providerFactory.createMemoryProvider();
@@ -37,6 +38,7 @@ namespace ny::ui::services {
         try {
             const auto snapshot = m_monitorService->collectSnapshot();
             m_lastError.clear();
+            m_metricsHub->updateHardware(snapshot.cpu, snapshot.gpu, snapshot.memory);
             return DashboardSnapshot{snapshot.cpu, snapshot.gpu, snapshot.memory};
         } catch (const std::exception& ex) {
             m_lastError = ex.what();
@@ -49,6 +51,10 @@ namespace ny::ui::services {
 
     const std::string& HardwareBackendService::lastError() const {
         return m_lastError;
+    }
+
+    std::shared_ptr<ny::application::services::MetricsHub> HardwareBackendService::metricsHub() const {
+        return m_metricsHub;
     }
 
 } // namespace ny::ui::services

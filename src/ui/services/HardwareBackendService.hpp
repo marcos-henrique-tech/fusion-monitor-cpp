@@ -13,6 +13,7 @@
 #include <string>
 
 #include "services/HardwareMonitorService.hpp"
+#include "services/MetricsHub.hpp"
 #include "hardware/MemoryInfo.hpp"
 #include "providers/CPUProvider.hpp"
 #include "providers/GPUProvider.hpp"
@@ -33,11 +34,16 @@ namespace ny::ui::services {
         [[nodiscard]] std::optional<DashboardSnapshot> readSnapshot();
         [[nodiscard]] const std::string& lastError() const;
 
+        /// Snapshot agregado (hardware + frame) para consumidores fora da UI.
+        /// Cada readSnapshot() bem-sucedido publica um MetricsSnapshot novo.
+        [[nodiscard]] std::shared_ptr<ny::application::services::MetricsHub> metricsHub() const;
+
     private:
         std::unique_ptr<ny::domain::providers::CPUProvider> m_cpuProvider;
         std::unique_ptr<ny::domain::providers::MemoryProvider> m_memoryProvider;
         std::unique_ptr<ny::domain::providers::GPUProvider> m_gpuProvider;
         std::unique_ptr<ny::application::services::HardwareMonitorService> m_monitorService;
+        std::shared_ptr<ny::application::services::MetricsHub> m_metricsHub;
         std::string m_lastError{};
     };
 

@@ -15,11 +15,15 @@
 
 namespace ny::ui::services {
 
-/** Retorna o caminho esperado do libny_fps_hook.so ao lado do executável. */
+/** Retorna o caminho esperado do libny_fps_hook.so ao lado do executável (só Linux). */
 static QString hookLibPath() {
+#if defined(Q_OS_LINUX)
     const QString dir = QCoreApplication::applicationDirPath();
     const QString path = QDir(dir).filePath(QStringLiteral("libny_fps_hook.so"));
     return path;
+#else
+    return {};   // Windows: FPS via PresentMon/ETW, sem hook
+#endif
 }
 
 OverlayRuntimeController::OverlayRuntimeController(QObject* parent)
@@ -50,6 +54,27 @@ void OverlayRuntimeController::setGpuUsagePercent(const float percent) {
 
 OverlayRuntimeController::RuntimeState OverlayRuntimeController::currentState() const {
     return m_state;
+}
+
+ny::domain::frame::FrameMetricsInfo OverlayRuntimeController::frameMetricsInfo() const {
+    ny::domain::frame::FrameMetricsInfo info;
+    if (!m_frameMetricsService->isRunning()) {
+        return info;
+    }
+    const auto m = m_frameMetricsService->currentMetrics();
+    info.captureActive = m.hookActive;
+    info.processId     = static_cast<std::uint32_t>(m_frameMetricsService->trackedPid());
+    info.processName   = (m.processName.isEmpty() ? m_state.detectedGameName : m.processName).toStdString();
+    info.graphicsApi   = m.graphicsApi.toStdString();
+    if (m.hookActive) {
+        info.fps = m.fps;
+        if (m.frameTimeMs > 0.0f)    info.frameTimeMs    = m.frameTimeMs;
+        if (m.frameTimeP99Ms > 0.0f) info.frameTimeP99Ms = m.frameTimeP99Ms;
+    }
+    info.presentMode = m.presentMode.toStdString();
+    info.source      = m.source.toStdString();
+    info.status      = m.statusText.toStdString();
+    return info;
 }
 
 void OverlayRuntimeController::updateFromSettings() {
@@ -91,9 +116,11 @@ void OverlayRuntimeController::recomputeState() {
     const auto frameMetrics    = m_frameMetricsService->currentMetrics();
     nextState.fps              = frameMetrics.fps;
     nextState.frameTimeMs      = frameMetrics.frameTimeMs;
+    nextState.frameTimeP99Ms   = frameMetrics.frameTimeP99Ms;
     nextState.graphicsApi      = frameMetrics.graphicsApi;
     nextState.fpsHookActive    = frameMetrics.hookActive;
     nextState.fpsHookPath      = hookLibPath();
+    nextState.fpsStatusText    = frameMetrics.statusText;
 
     // ── Textos de status ──────────────────────────────────────────────────────
     if (!nextState.configuredEnabled) {
@@ -107,6 +134,18 @@ void OverlayRuntimeController::recomputeState() {
                      detectionState.detectionReason.isEmpty()
                          ? QStringLiteral("detecção automática")
                          : detectionState.detectionReason);
+            // API / FPS / frametime do jogo, quando disponíveis
+            if (!nextState.graphicsApi.isEmpty()) {
+                nextState.detailText += QStringLiteral(" • %1").arg(nextState.graphicsApi);
+            }
+            if (nextState.fps > 0.1f) {
+                nextState.detailText += QStringLiteral(" • %1 FPS • %2 ms")
+                    .arg(qRound(nextState.fps))
+                    .arg(QString::number(nextState.frameTimeMs, 'f', 1));
+            } else if (!nextState.fpsStatusText.isEmpty()) {
+                nextState.detailText += QStringLiteral(" • FPS indisponível (sem permissão ETW: "
+                                                       "admin ou grupo \"Usuários de log de desempenho\")");
+            }
         } else {
             nextState.summaryText = QStringLiteral("Aguardando jogo");
             nextState.detailText  = QStringLiteral("Monitorando %1 jogos indexados, apps em tela cheia e atividade alta de GPU.")
@@ -126,8 +165,10 @@ void OverlayRuntimeController::recomputeState() {
      && nextState.summaryText            == m_state.summaryText
      && nextState.detailText             == m_state.detailText
      && qAbs(nextState.fps - m_state.fps) < 0.5f
+     && qAbs(nextState.frameTimeMs - m_state.frameTimeMs) < 0.05f
      && nextState.graphicsApi            == m_state.graphicsApi
-     && nextState.fpsHookActive          == m_state.fpsHookActive) {
+     && nextState.fpsHookActive          == m_state.fpsHookActive
+     && nextState.fpsStatusText          == m_state.fpsStatusText) {
         return;
     }
 

@@ -224,7 +224,7 @@ void OverlayWindow::refreshContent() {
             ? QStringLiteral("Overlay pronto")
             : m_runtimeState.detailText;
 
-        if (!m_runtimeState.graphicsApi.isEmpty()) {
+        if (!m_runtimeState.graphicsApi.isEmpty() && !subtitle.contains(m_runtimeState.graphicsApi)) {
             subtitle = QStringLiteral("%1  •  %2")
                 .arg(subtitle, m_runtimeState.graphicsApi);
         }
@@ -238,7 +238,8 @@ void OverlayWindow::refreshContent() {
         m_modeBadge->setText(QStringLiteral("%1 FPS").arg(qRound(m_runtimeState.fps)));
         m_modeBadge->setStyleSheet(QStringLiteral("color: #39D353;"));
     } else if (m_runtimeState.gameDetected && !m_runtimeState.fpsHookActive) {
-        m_modeBadge->setText(QStringLiteral("HOOK OFF"));
+        m_modeBadge->setText(m_runtimeState.fpsStatusText.isEmpty() ? QStringLiteral("HOOK OFF") : QStringLiteral("SEM FPS"));
+        m_modeBadge->setToolTip(m_runtimeState.fpsStatusText);
         m_modeBadge->setStyleSheet(QStringLiteral("color: #F0A830; font-weight: bold;"));
     } else {
         m_modeBadge->setText(QStringLiteral("AO VIVO"));
@@ -499,14 +500,14 @@ QString OverlayWindow::currentMetricValue(const QString& metricId) const {
         if (m_runtimeState.fps > 0.1f)
             return QStringLiteral("%1 FPS").arg(qRound(m_runtimeState.fps));
         if (m_runtimeState.gameDetected && !m_runtimeState.fpsHookActive)
-            return QStringLiteral("Hook OFF");
+            return m_runtimeState.fpsStatusText.isEmpty() ? QStringLiteral("Hook OFF") : QStringLiteral("Indisponível");
         return QStringLiteral("—");
     }
     if (metricId == QStringLiteral("frame_time")) {
         if (m_runtimeState.frameTimeMs > 0.1f)
             return QStringLiteral("%1 ms").arg(QString::number(m_runtimeState.frameTimeMs, 'f', 1));
         if (m_runtimeState.gameDetected && !m_runtimeState.fpsHookActive)
-            return QStringLiteral("Hook OFF");
+            return m_runtimeState.fpsStatusText.isEmpty() ? QStringLiteral("Hook OFF") : QStringLiteral("Indisponível");
         return QStringLiteral("—");
     }
     if (metricId == QStringLiteral("graphics_api")) {

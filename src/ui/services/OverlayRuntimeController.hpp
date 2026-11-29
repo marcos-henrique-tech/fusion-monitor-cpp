@@ -13,6 +13,8 @@
 #include <QObject>
 #include <QString>
 
+#include "frame/FrameMetricsInfo.hpp"
+
 namespace ny::ui::services {
 class FrameMetricsService;
 class GameDetectionService;
@@ -41,9 +43,11 @@ public:
         // ── Métricas de frame (do jogo detectado) ─────────────────────────────
         float   fps{0.0f};
         float   frameTimeMs{0.0f};
+        float   frameTimeP99Ms{0.0f};
         QString graphicsApi;
-        bool    fpsHookActive{false};   ///< true = FPS vem do hook LD_PRELOAD
-        QString fpsHookPath;            ///< caminho do libny_fps_hook.so
+        bool    fpsHookActive{false};   ///< true = captura ativa (hook LD_PRELOAD ou PresentMon/ETW)
+        QString fpsHookPath;            ///< caminho do libny_fps_hook.so (vazio fora do Linux)
+        QString fpsStatusText;          ///< motivo quando a captura de FPS está indisponível
     };
 
     explicit OverlayRuntimeController(QObject* parent = nullptr);
@@ -52,6 +56,9 @@ public:
     void reloadSettings();
     void setGpuUsagePercent(float percent);
     [[nodiscard]] RuntimeState currentState() const;
+
+    /// Métricas de frame no formato de domínio (para o MetricsSnapshot / modo em segundo plano).
+    [[nodiscard]] ny::domain::frame::FrameMetricsInfo frameMetricsInfo() const;
 
 signals:
     void stateChanged();
