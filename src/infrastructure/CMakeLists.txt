@@ -10,6 +10,7 @@ target_sources(ny_infrastructure PRIVATE
         common/cpu/ICpuPowerSensor.hpp
         common/cpu/ICpuTemperatureSensor.hpp
         common/cpu/ICpuUsageSensor.hpp
+        common/cpu/CpuSensorMath.hpp
         common/gpu/IGpuDriverSensor.hpp
         common/gpu/IGpuFeatureSensor.hpp
         common/gpu/IGpuFrequencySensor.hpp
@@ -65,6 +66,8 @@ if(UNIX AND NOT APPLE)
             linux/sensors/gpu/LinuxNvidiaGpuSensor.cpp
             linux/sensors/gpu/LinuxNvidiaGpuSensor.hpp
 
+            linux/readers/LinuxRaplPowerReader.cpp
+            linux/readers/LinuxRaplPowerReader.hpp
             linux/readers/ProcStatReader.cpp
             linux/readers/ProcStatReader.hpp
             linux/readers/IntelReader.cpp
