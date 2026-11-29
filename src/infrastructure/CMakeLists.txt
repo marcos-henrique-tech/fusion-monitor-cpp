@@ -88,8 +88,10 @@ if(WIN32)
             windows/factory/WindowsProviderFactory.cpp
             windows/factory/WindowsProviderFactory.hpp
 
-            windows/providers/WindowsCPUProvider.cpp
-            windows/providers/WindowsCPUProvider.hpp
+            windows/providers/WindowsCpuProvider.cpp
+            windows/providers/WindowsCpuProvider.hpp
+            windows/providers/WindowsGpuProvider.cpp
+            windows/providers/WindowsGpuProvider.hpp
             windows/providers/WindowsMemoryProvider.cpp
             windows/providers/WindowsMemoryProvider.hpp
 
@@ -99,6 +101,8 @@ if(WIN32)
             windows/sensors/cpu/WindowsCpuFrequencySensor.hpp
             windows/sensors/cpu/WindowsCpuTemperatureSensor.cpp
             windows/sensors/cpu/WindowsCpuTemperatureSensor.hpp
+            windows/sensors/cpu/WindowsCpuInfoSensor.cpp
+            windows/sensors/cpu/WindowsCpuInfoSensor.hpp
 
             windows/sensors/ram/WindowsMemorySensor.cpp
             windows/sensors/ram/WindowsMemorySensor.hpp
@@ -113,6 +117,8 @@ if(WIN32)
             windows/readers/cpu/RegistryCpuReader.hpp
             windows/readers/cpu/LogicalProcessorReader.cpp
             windows/readers/cpu/LogicalProcessorReader.hpp
+            windows/readers/cpu/WindowsCpuInfoReader.cpp
+            windows/readers/cpu/WindowsCpuInfoReader.hpp
             windows/readers/cpu/WindowsMemoryReader.cpp
             windows/readers/cpu/WindowsMemoryReader.hpp
             windows/readers/cpu/WmiTemperatureReader.cpp
@@ -154,8 +160,8 @@ endif()
 # INCLUDE DIRECTORIES
 # ============================================================
 
-# Diretório raiz do projeto (CMAKE_SOURCE_DIR) contém a pasta include/
-set(SHARED_INCLUDE_DIR "${CMAKE_SOURCE_DIR}/include")
+# Headers compartilhados (shared.h, ny/log/Logger.hpp) ficam em src/include/
+set(SHARED_INCLUDE_DIR "${PROJECT_SOURCE_DIR}/src/include")
 
 target_include_directories(ny_infrastructure
     PUBLIC

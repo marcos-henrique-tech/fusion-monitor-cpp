@@ -11,6 +11,9 @@
 #if defined(__linux__)
 #include "linux/factory/LinuxProviderFactory.hpp"
 using PlatformProviderFactory = ny::infra::linux::LinuxProviderFactory;
+#elif defined(_WIN32)
+#include "windows/factory/WindowsProviderFactory.hpp"
+using PlatformProviderFactory = ny::infra::windows::WindowsProviderFactory;
 #else
 #error Unsupported platform
 #endif

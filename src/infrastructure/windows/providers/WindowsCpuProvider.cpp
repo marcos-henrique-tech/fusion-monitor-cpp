@@ -15,7 +15,7 @@
   * @file WindowsCPUProvider.cpp
   */
 
-#include "WindowsCPUProvider.hpp"
+#include "WindowsCpuProvider.hpp"
 
 #include <algorithm>
 

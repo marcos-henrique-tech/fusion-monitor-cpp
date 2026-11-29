@@ -11,11 +11,13 @@
  * @author Marcos Henrique
  * @date 12/02/2026
  */
-class WindowsGPUProvider
-{
-public:
-    WindowsGPUProvider();
-    ~WindowsGPUProvider();
-};
-
 #include "WindowsGpuProvider.hpp"
+
+namespace ny::infra::windows {
+
+    ny::domain::hardware::GPUInfo WindowsGPUProvider::collect() {
+        // Ainda sem backend de GPU: retorna GPUInfo vazio (UI mostra "Indisponivel").
+        return ny::domain::hardware::GPUInfo{};
+    }
+
+} // namespace ny::infra::windows

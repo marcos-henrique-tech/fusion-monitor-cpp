@@ -16,19 +16,16 @@
 
 #include <stdint.h>
 
+// CTL_CODE, METHOD_BUFFERED e FILE_READ_DATA vêm do SDK do Windows
+// (evita redefinição de macro - C4005).
+#include <windows.h>
+#include <winioctl.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define THERMGUARD_DEVICE_TYPE 0x8000
-
-#ifndef CTL_CODE
-#define CTL_CODE(DeviceType, Function, Method, Access) \
-    (((DeviceType) << 16) | ((Access) << 14) | ((Function) << 2) | (Method))
-#endif
-
-#define METHOD_BUFFERED  0
-#define FILE_READ_DATA   1
+#define THERMGUARD_DEVICE_TYPE 0x8000u
 
 #define IOCTL_THERMGUARD_QUERY_CPU_INFO \
     CTL_CODE(THERMGUARD_DEVICE_TYPE, 0x800, METHOD_BUFFERED, FILE_READ_DATA)

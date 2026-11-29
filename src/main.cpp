@@ -50,7 +50,8 @@ int main(int argc, char* argv[]) {
 
     QApplication app(argc, argv);
 
-    // ── Imprime instrução do hook LD_PRELOAD ──────────────────────────────────
+#if defined(Q_OS_LINUX)
+    // ── Imprime instrução do hook LD_PRELOAD (somente Linux) ──────────────────
     const QString hookPath = QDir(QCoreApplication::applicationDirPath())
                                 .filePath(QStringLiteral("libny_fps_hook.so"));
     qInfo().noquote()
@@ -59,6 +60,7 @@ int main(int argc, char* argv[]) {
         << "\n║  Opções de lançamento do jogo:                                ║"
         << "\n║  LD_PRELOAD=" + hookPath + " %command%"
         << "\n╚══════════════════════════════════════════════════════════════╝\n";
+#endif
 
     ny::ui::qt::MainWindow window;
     window.show();
