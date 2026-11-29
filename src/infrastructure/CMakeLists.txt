@@ -167,14 +167,15 @@ if(WIN32)
     )
 
     # --------------------------------------------------------
-    # ADLX (telemetria de GPUs AMD)
-    # Os headers do SDK ADLX (GPUOpen, licença própria da AMD) NÃO são
-    # versionados no repositório: são baixados no configure para o
-    # diretório de build, fixados em um commit. A amdadlx64.dll é carregada
-    # em tempo de execução (instalada pelo driver AMD); sem ela o app segue
-    # funcionando, só sem telemetria AMD.
+    # ADLX (backend OPCIONAL de GPU AMD; o padrão é a ADL acima)
+    # O SDK ADLX (GPUOpen) é distribuído sob licença proprietária da AMD,
+    # incompatível com a distribuição GPL-3 deste projeto. Por isso fica
+    # DESLIGADO por padrão; ligá-lo é escolha de quem compila (builds
+    # pessoais). Os headers NUNCA são versionados: são baixados no configure
+    # para o diretório de build, fixados em um commit. A amdadlx64.dll é
+    # carregada em tempo de execução (instalada pelo driver AMD).
     # --------------------------------------------------------
-    option(NY_ENABLE_ADLX "Telemetria de GPU AMD via ADLX (baixa os headers do SDK no configure)" ON)
+    option(NY_ENABLE_ADLX "Backend opcional ADLX (licenca proprietaria AMD; baixa o SDK no configure)" OFF)
 
     if(NY_ENABLE_ADLX)
         set(NY_ADLX_COMMIT "32b5a740d42295c5dfe9026b9f52683da0f3af91")
@@ -263,7 +264,8 @@ if(WIN32)
             )
             target_link_libraries(ny_infrastructure PRIVATE ny_adlx_helper)
             target_compile_definitions(ny_infrastructure PRIVATE NY_HAS_ADLX=1)
-            message(STATUS "[ADLX] Telemetria AMD habilitada (SDK ${NY_ADLX_COMMIT})")
+            message(STATUS "[ADLX] Backend opcional ADLX habilitado (SDK ${NY_ADLX_COMMIT}); "
+                           "nao redistribua binarios GPL-3 com ADLX")
         endif()
     endif()
 
