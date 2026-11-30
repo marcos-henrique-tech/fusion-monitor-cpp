@@ -25,6 +25,12 @@ target_include_directories(ny_fusion_monitor
         ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
+# Windows: fora do Debug o executável é GUI (sem janela de console no modo --background).
+# O Debug mantém o console para ver os logs.
+if(WIN32)
+    set_target_properties(ny_fusion_monitor PROPERTIES WIN32_EXECUTABLE $<NOT:$<CONFIG:Debug>>)
+endif()
+
 # ============================================================
 # WINDOWS: aviso de licença do Intel PresentMon (MIT) junto do binário
 # ============================================================
