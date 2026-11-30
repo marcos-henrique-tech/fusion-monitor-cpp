@@ -75,6 +75,7 @@ void MainWindow::buildSidebar(QWidget* sideWidget) {
         { "⊕",  "FANS"      },
         { "⚡",  "OVER" },
         { "▲",  "BENCH" },
+        { "⇄",  "MOBILE" },
     };
 
     bool first = true;
@@ -89,6 +90,11 @@ void MainWindow::buildSidebar(QWidget* sideWidget) {
             btn->setAutoExclusive(false);
             btn->setToolTip(QStringLiteral("Abrir configuração do overlay"));
             connect(btn, &QToolButton::clicked, this, &MainWindow::openOverlaySettingsDialog);
+        } else if (item.text == "MOBILE") {
+            btn->setCheckable(false);
+            btn->setAutoExclusive(false);
+            btn->setToolTip(QStringLiteral("Conectar celular/tablet (pareamento e status do servidor)"));
+            connect(btn, &QToolButton::clicked, this, &MainWindow::mobileRequested);
         } else {
             connect(btn, &QToolButton::clicked, this, [this, btn]() {
                 m_activeSideBtn = btn;

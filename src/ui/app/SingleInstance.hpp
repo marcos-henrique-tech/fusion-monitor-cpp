@@ -14,6 +14,7 @@
 #ifndef NY_FUSION_MONITOR_SINGLE_INSTANCE_HPP
 #define NY_FUSION_MONITOR_SINGLE_INSTANCE_HPP
 
+#include <functional>
 #include <memory>
 
 #include <QObject>
@@ -35,7 +36,13 @@ public:
     [[nodiscard]] bool tryBecomePrimary();
 
     /// Envia um comando à instância principal. Retorna true se ela confirmou.
-    [[nodiscard]] static bool sendToPrimary(const QString& command, int timeoutMs = 5000);
+    /// Se @p reply não for nulo, recebe o texto que a instância devolveu (ex.: "pair").
+    [[nodiscard]] static bool sendToPrimary(const QString& command, int timeoutMs = 5000,
+                                            QString* reply = nullptr);
+
+    /// Trata comandos com resposta: o texto devolvido vai para quem enviou, antes do "ok".
+    /// Sem handler, o comando é só emitido em commandReceived.
+    void setCommandHandler(std::function<QString(const QString&)> handler) { m_handler = std::move(handler); }
 
 signals:
     void commandReceived(const QString& command);
@@ -45,6 +52,7 @@ private:
     [[nodiscard]] static QString serverName();
     [[nodiscard]] static QString lockFilePath();
 
+    std::function<QString(const QString&)> m_handler;
     std::unique_ptr<QLockFile> m_lock;
     QLocalServer* m_server{nullptr};
 };

@@ -43,6 +43,8 @@ public:
 signals:
     /// Fechar a janela sem bandeja: o usuário quer sair do app.
     void quitRequested();
+    /// Botão "MOBILE": abrir a tela de conexão/pareamento do app mobile.
+    void mobileRequested();
 
 protected:
     void closeEvent(QCloseEvent* event) override;

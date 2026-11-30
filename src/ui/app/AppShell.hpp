@@ -21,11 +21,14 @@
 #include <QObject>
 #include <QString>
 
+#include "remote/MobileServer.hpp"
+
 class QMenu;
 class QSystemTrayIcon;
 
 namespace ny::ui::qt {
 class MainWindow;
+class MobilePairingDialog;
 }
 
 namespace ny::ui::app {
@@ -36,6 +39,7 @@ class ShellThemeWatcher;
 struct LaunchOptions final {
     bool background{false};   ///< inicia sem janela, só na bandeja
     bool headless{false};     ///< inicia sem janela e sem bandeja
+    ny::ui::remote::MobileServerOptions mobile;   ///< servidor LAN do app mobile
 };
 
 class AppShell final : public QObject {
@@ -48,10 +52,13 @@ public:
     AppShell(const AppShell&) = delete;
     AppShell& operator=(const AppShell&) = delete;
 
-    /// Comandos vindos de outra execução: "show", "background" (nada a fazer) ou "quit".
-    void handleCommand(const QString& command);
+    /// Comandos vindos de outra execução: "show", "background" (nada a fazer), "quit" ou
+    /// "pair" (abre o pareamento mobile). Retorna o texto devolvido a quem enviou.
+    QString handleCommand(const QString& command);
 
     void showMainWindow();
+    /// Tela "Conectar celular" (pareamento/status do servidor LAN).
+    void showMobilePairing();
     /// Encerra o processo de verdade (a sessão ETW fecha nos destrutores).
     void quit();
 
@@ -63,6 +70,8 @@ private:
 
     LaunchOptions m_options;
     std::unique_ptr<MonitorRuntime>       m_runtime;
+    std::unique_ptr<ny::ui::remote::MobileServer> m_mobile;
+    std::unique_ptr<ny::ui::qt::MobilePairingDialog> m_mobileDialog;
     std::unique_ptr<QMenu>                m_trayMenu;
     QSystemTrayIcon*                      m_tray{nullptr};
     std::unique_ptr<ny::ui::qt::MainWindow> m_window;

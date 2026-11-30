@@ -7,6 +7,7 @@
 
 #include <QApplication>
 #include <QAction>
+#include <QDateTime>
 #include <QDebug>
 #include <QFile>
 #include <QMenu>
@@ -15,6 +16,9 @@
 #include "AppIcons.hpp"
 #include "MonitorRuntime.hpp"
 #include "qt/MainWindow.hpp"
+#include "qt/MobilePairingDialog.hpp"
+#include "remote/PairingManager.hpp"
+#include "remote/PairingQr.hpp"
 #include "services/OverlayRuntimeController.hpp"
 
 namespace ny::ui::app {
@@ -34,6 +38,10 @@ AppShell::AppShell(const LaunchOptions& options, QObject* parent)
     connect(m_runtime.get(), &MonitorRuntime::frameMetricsUpdated, this, &AppShell::updateTrayToolTip);
     connect(m_runtime.get(), &MonitorRuntime::captureStateChanged, this, &AppShell::updateTrayToolTip);
 
+    // Servidor LAN do app mobile: sobe junto com o runtime (inclusive --background/--headless).
+    m_mobile = std::make_unique<ny::ui::remote::MobileServer>(*m_runtime, m_options.mobile);
+    m_mobile->startIfEnabled();
+
     if (!m_options.headless && QSystemTrayIcon::isSystemTrayAvailable()) {
         setupTray();
     }
@@ -49,11 +57,14 @@ AppShell::AppShell(const LaunchOptions& options, QObject* parent)
 }
 
 AppShell::~AppShell() {
-    // Visões primeiro; o runtime (e a sessão ETW) por último.
+    // Visões primeiro; depois o servidor mobile (avisa os clientes); o runtime (e a
+    // sessão ETW) por último.
+    m_mobileDialog.reset();
     m_window.reset();
     delete m_tray;
     m_tray = nullptr;
     m_trayMenu.reset();
+    m_mobile.reset();
     m_runtime.reset();
 }
 
@@ -68,6 +79,8 @@ void AppShell::setupTray() {
     m_trayMenu = std::make_unique<QMenu>();
     QAction* openAction = m_trayMenu->addAction(QStringLiteral("Abrir NyFusion Monitor"));
     connect(openAction, &QAction::triggered, this, &AppShell::showMainWindow);
+    QAction* mobileAction = m_trayMenu->addAction(QStringLiteral("Conectar celular…"));
+    connect(mobileAction, &QAction::triggered, this, &AppShell::showMobilePairing);
     m_trayMenu->addSeparator();
     QAction* quitAction = m_trayMenu->addAction(QStringLiteral("Sair"));
     connect(quitAction, &QAction::triggered, this, &AppShell::quit);
@@ -113,6 +126,7 @@ void AppShell::showMainWindow() {
         m_window->setHideOnMinimize(m_tray != nullptr);
         m_window->setHideOnClose(m_tray != nullptr || m_options.headless || m_options.background);
         connect(m_window.get(), &ny::ui::qt::MainWindow::quitRequested, this, &AppShell::quit);
+        connect(m_window.get(), &ny::ui::qt::MainWindow::mobileRequested, this, &AppShell::showMobilePairing);
         m_window->setWindowIcon(QApplication::windowIcon());
         qInfo().noquote() << "[App] janela principal criada";
     }
@@ -133,14 +147,43 @@ void AppShell::applyIcons() {
     qInfo().noquote() << "[App] tema da barra de tarefas mudou; ícones atualizados";
 }
 
-void AppShell::handleCommand(const QString& command) {
+void AppShell::showMobilePairing() {
+    if (!m_mobileDialog) {
+        m_mobileDialog = std::make_unique<ny::ui::qt::MobilePairingDialog>(*m_mobile);
+        m_mobileDialog->setWindowIcon(QApplication::windowIcon());
+    }
+    m_mobileDialog->show();
+    m_mobileDialog->raise();
+    m_mobileDialog->activateWindow();
+}
+
+QString AppShell::handleCommand(const QString& command) {
     qInfo().noquote() << "[App] comando de outra instância:" << command;
     if (command == QLatin1String("show")) {
         showMainWindow();
     } else if (command == QLatin1String("quit")) {
         quit();
+    } else if (command == QLatin1String("pair")) {
+        // Pareamento pelo terminal (--pair), útil em --background/--headless.
+        if (!m_mobile->isRunning()) {
+            return QStringLiteral("Servidor mobile parado: %1").arg(m_mobile->statusText());
+        }
+        auto& pairing = m_mobile->pairing();
+        if (!pairing.isWindowOpen()) {
+            pairing.openWindow();
+        }
+        const qint64 secs = QDateTime::currentDateTimeUtc().secsTo(pairing.windowExpiresAt());
+        const QString payload = m_mobile->pairingQrPayload();
+        QString text;
+        text += QStringLiteral("Pareamento aberto por %1 s (uso único).\n").arg(secs);
+        text += QStringLiteral("PIN: %1\n").arg(pairing.pin());
+        text += QStringLiteral("Endereços:\n  ") + m_mobile->urls().join(QStringLiteral("\n  ")) + QLatin1Char('\n');
+        text += QStringLiteral("QR (escaneie no app):\n") + ny::ui::remote::qr::toAscii(payload);
+        text += QStringLiteral("QR payload: ") + payload;
+        return text;
     }
     // "background": já estamos rodando; nada a fazer.
+    return {};
 }
 
 void AppShell::quit() {

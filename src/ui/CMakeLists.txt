@@ -56,6 +56,8 @@ add_library(ny_ui STATIC
         qt/OverlayWindow.hpp
         qt/MainWindow.cpp
         qt/MainWindow.hpp
+        qt/MobilePairingDialog.cpp
+        qt/MobilePairingDialog.hpp
 
         # Servidor LAN do app mobile (WebSocket + protocolo nyfm v1, pareamento, mDNS)
         remote/WebSocketServer.cpp

@@ -71,10 +71,18 @@ bool SingleInstance::tryBecomePrimary() {
                     return;
                 }
                 const QString command = QString::fromUtf8(socket->readLine()).trimmed();
-                socket->write("ok\n");
+                // Resposta: texto opcional do handler e, por último, a linha "ok".
+                QByteArray reply;
+                if (!command.isEmpty() && m_handler) {
+                    reply = m_handler(command).toUtf8();
+                    if (!reply.isEmpty() && !reply.endsWith('\n')) {
+                        reply += '\n';
+                    }
+                }
+                socket->write(reply + "ok\n");
                 socket->flush();
                 socket->disconnectFromServer();
-                if (!command.isEmpty()) {
+                if (!command.isEmpty() && !m_handler) {
                     emit commandReceived(command);
                 }
             });
@@ -83,7 +91,7 @@ bool SingleInstance::tryBecomePrimary() {
     return true;
 }
 
-bool SingleInstance::sendToPrimary(const QString& command, const int timeoutMs) {
+bool SingleInstance::sendToPrimary(const QString& command, const int timeoutMs, QString* reply) {
     const QDeadlineTimer deadline(timeoutMs);
     QLocalSocket socket;
     // A instância principal pode estar inicializando: tenta até o prazo.
@@ -103,10 +111,26 @@ bool SingleInstance::sendToPrimary(const QString& command, const int timeoutMs) 
     if (!socket.waitForBytesWritten(static_cast<int>(qMax<qint64>(250, deadline.remainingTime())))) {
         return false;
     }
-    const bool confirmed = socket.waitForReadyRead(static_cast<int>(qMax<qint64>(250, deadline.remainingTime())))
-        && socket.readLine().trimmed() == "ok";
-    socket.disconnectFromServer();
-    return confirmed;
+    // Lê até a instância principal fechar a conexão (a resposta pode ter várias linhas).
+    QByteArray data;
+    while (socket.state() == QLocalSocket::ConnectedState && !deadline.hasExpired()) {
+        if (socket.waitForReadyRead(static_cast<int>(qMax<qint64>(50, deadline.remainingTime())))) {
+            data += socket.readAll();
+        }
+    }
+    data += socket.readAll();
+    socket.abort();
+
+    QByteArray body = data;
+    while (body.endsWith('\n') || body.endsWith('\r')) {
+        body.chop(1);
+    }
+    const qsizetype lastBreak = body.lastIndexOf('\n');
+    const QByteArray lastLine = (lastBreak < 0 ? body : body.mid(lastBreak + 1)).trimmed();
+    if (reply) {
+        *reply = lastBreak < 0 ? QString() : QString::fromUtf8(body.left(lastBreak));
+    }
+    return lastLine == "ok";
 }
 
 } // namespace ny::ui::app

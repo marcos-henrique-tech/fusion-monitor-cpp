@@ -1,4 +1,5 @@
 #include <atomic>
+#include <cstdio>
 
 #include <QByteArray>
 #include <QCommandLineParser>
@@ -99,6 +100,7 @@ int main(int argc, char* argv[]) {
     enforceXWaylandIfNeeded();
 
     QApplication app(argc, argv);
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.2.0"));
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("NyFusion Monitor"));
@@ -112,20 +114,65 @@ int main(int argc, char* argv[]) {
     const QCommandLineOption quitOption(
         QStringLiteral("quit"),
         QStringLiteral("Pede para a instância em execução encerrar e sai."));
+    const QCommandLineOption pairOption(
+        QStringLiteral("pair"),
+        QStringLiteral("Abre o pareamento do app mobile na instância em execução e mostra PIN, endereços e QR."));
+    const QCommandLineOption noMobileOption(
+        QStringLiteral("no-mobile"),
+        QStringLiteral("Não inicia o servidor LAN do app mobile nesta sessão."));
+    const QCommandLineOption mobilePortOption(
+        QStringLiteral("mobile-port"),
+        QStringLiteral("Porta TCP do servidor mobile (padrão: 47800, tenta até 47809)."),
+        QStringLiteral("porta"));
+    const QCommandLineOption mobileBindOption(
+        QStringLiteral("mobile-bind"),
+        QStringLiteral("Endereço local para o servidor mobile (padrão: todas as interfaces; ex.: 127.0.0.1 para testes)."),
+        QStringLiteral("endereço"));
     parser.addOption(backgroundOption);
     parser.addOption(headlessOption);
     parser.addOption(quitOption);
+    parser.addOption(pairOption);
+    parser.addOption(noMobileOption);
+    parser.addOption(mobilePortOption);
+    parser.addOption(mobileBindOption);
     parser.process(app);
 
     ny::ui::app::LaunchOptions options;
     options.background = parser.isSet(backgroundOption);
     options.headless = parser.isSet(headlessOption);
+    options.mobile.disabledByCli = parser.isSet(noMobileOption);
+    options.mobile.bindAddress = parser.value(mobileBindOption).trimmed();
+    if (parser.isSet(mobilePortOption)) {
+        bool ok = false;
+        const uint port = parser.value(mobilePortOption).toUInt(&ok);
+        if (!ok || port < 1024 || port > 65535) {
+            qWarning().noquote() << "[App] --mobile-port inválida (use 1024–65535)";
+            return 2;
+        }
+        options.mobile.port = static_cast<quint16>(port);
+    }
 
     // ── Instância única: uma só sessão ETW/coleta por usuário ────────────────
     if (parser.isSet(quitOption)) {
         const bool delivered = ny::ui::app::SingleInstance::sendToPrimary(QStringLiteral("quit"));
         qInfo().noquote() << (delivered ? "[App] instância em execução encerrando"
                                         : "[App] nenhuma instância em execução");
+        return 0;
+    }
+
+    if (parser.isSet(pairOption)) {
+        QString reply;
+        const bool delivered = ny::ui::app::SingleInstance::sendToPrimary(QStringLiteral("pair"), 5000, &reply);
+        if (!delivered) {
+            qInfo().noquote() << "[App] nenhuma instância em execução; inicie o app (ex.: --background) e repita --pair";
+            return 1;
+        }
+#if defined(Q_OS_WIN)
+        SetConsoleOutputCP(CP_UTF8);   // QR usa caracteres de bloco Unicode
+#endif
+        const QByteArray out = reply.toUtf8() + '\n';
+        fwrite(out.constData(), 1, static_cast<size_t>(out.size()), stdout);
+        fflush(stdout);
         return 0;
     }
 
@@ -166,8 +213,7 @@ int main(int argc, char* argv[]) {
     int exitCode = 0;
     {
         ny::ui::app::AppShell shell(options);
-        QObject::connect(&instance, &ny::ui::app::SingleInstance::commandReceived,
-                         &shell, &ny::ui::app::AppShell::handleCommand);
+        instance.setCommandHandler([&shell](const QString& command) { return shell.handleCommand(command); });
         exitCode = app.exec();
     }   // ~AppShell: janela → bandeja → runtime (FrameMetricsService para a sessão ETW)
     qInfo().noquote() << "[App] encerrado";
