@@ -1,8 +1,12 @@
-find_package(Qt6 COMPONENTS Core Widgets Concurrent REQUIRED)
+find_package(Qt6 COMPONENTS Core Widgets Concurrent Network REQUIRED)
 
 qt6_add_resources(ny_ui "resources.qrc")
 
 add_library(ny_ui STATIC
+        # Instância única (trava + canal local)
+        app/SingleInstance.cpp
+        app/SingleInstance.hpp
+
         # Services & ViewModel (backend bridge)
         services/HardwareBackendService.cpp
         services/HardwareBackendService.hpp
@@ -66,6 +70,7 @@ target_link_libraries(ny_ui
         Qt6::Core
         Qt6::Widgets
         Qt6::Concurrent
+        Qt6::Network
 )
 
 if (WIN32)
