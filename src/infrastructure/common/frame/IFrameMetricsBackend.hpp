@@ -52,7 +52,10 @@ public:
     virtual void stop() = 0;
 
     /// Processo alvo (preferido). 0 = automático: processo da janela em primeiro plano se
-    /// estiver apresentando; senão o que mais apresenta (exceto DWM e nós mesmos).
+    /// ele mesmo estiver apresentando; senão o que mais apresenta em tela cheia / flip
+    /// independente. Nunca DWM, shell do Windows (explorer, menu Iniciar...) nem nós mesmos;
+    /// renderizadores em segundo plano compostos (CEF de launchers, navegador) não contam.
+    /// Sem candidato, sample() retorna nullopt (FPS/API ausentes).
     /// Se o alvo não apresenta há alguns segundos, sample() usa o automático e informa
     /// o processo realmente medido em FrameMetricsSample::processId/processName.
     virtual void setTargetProcess(std::uint32_t pid) = 0;

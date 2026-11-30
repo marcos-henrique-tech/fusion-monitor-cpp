@@ -898,6 +898,14 @@ void FrameMetricsService::pollPlatformBackend() {
         }
     }
 
+    if (next.processId != m_metrics.processId || next.processName != m_metrics.processName) {
+        qInfo().noquote() << "[FrameMetrics] processo medido:"
+                          << (next.processId > 0 ? QStringLiteral("%1 (%2)").arg(next.processId).arg(next.processName)
+                                                 : QStringLiteral("nenhum"))
+                          << "api:" << next.graphicsApi << "modo:" << next.presentMode
+                          << "fps:" << next.fps << "alvo:" << m_pid;
+    }
+
     const bool changed = qAbs(next.fps - m_metrics.fps) > 0.5f
                       || qAbs(next.frameTimeMs - m_metrics.frameTimeMs) > 0.05f
                       || next.hookActive  != m_metrics.hookActive

@@ -20,6 +20,7 @@
 #endif
 #include <windows.h>
 #include <evntrace.h>
+#include <tlhelp32.h>
 
 #include "PresentMonTraceConsumer.hpp"
 #include "PresentMonTraceSession.hpp"
@@ -27,11 +28,13 @@
 #include "ny/log/Logger.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -71,6 +74,37 @@ PresentRuntimeHint toHint(Runtime runtime)
     case Runtime::D3D9: return PresentRuntimeHint::D3D9;
     case Runtime::Other: return PresentRuntimeHint::Other;
     default: return PresentRuntimeHint::Unknown;
+    }
+}
+
+// Processos do Windows/shell que apresentam o tempo todo (o dwm.exe compõe a área de
+// trabalho na taxa do monitor) e nunca são o "jogo". Comparação sem maiúsculas.
+constexpr std::array<const wchar_t*, 14> kShellProcesses = {
+    L"dwm.exe", L"explorer.exe", L"ShellExperienceHost.exe", L"StartMenuExperienceHost.exe",
+    L"SearchHost.exe", L"SearchApp.exe", L"TextInputHost.exe", L"LockApp.exe",
+    L"ApplicationFrameHost.exe", L"ShellHost.exe", L"csrss.exe", L"winlogon.exe",
+    L"LogonUI.exe", L"ctfmon.exe",
+};
+
+bool isShellProcessName(const std::wstring& image)
+{
+    if (image.empty()) return false;
+    return std::any_of(kShellProcesses.begin(), kShellProcesses.end(),
+                       [&](const wchar_t* n) { return _wcsicmp(image.c_str(), n) == 0; });
+}
+
+// Modos em que o processo é dono da tela (tela cheia / flip independente). Janelas em
+// segundo plano (CEF/Chromium de launchers, Discord, navegador) ficam em "Composed: *".
+bool isFullscreenPresentMode(PresentMode mode)
+{
+    switch (mode) {
+    case PresentMode::Hardware_Legacy_Flip:
+    case PresentMode::Hardware_Legacy_Copy_To_Front_Buffer:
+    case PresentMode::Hardware_Independent_Flip:
+    case PresentMode::Hardware_Composed_Independent_Flip:
+        return true;
+    default:
+        return false;
     }
 }
 
@@ -121,6 +155,10 @@ struct PresentMonFrameBackend::Impl {
     std::unordered_map<uint32_t, ApiCacheEntry> apiCache;
     std::uint32_t dwmPid{0};
     std::uint32_t selfPid{GetCurrentProcessId()};
+    // Nome do executável por PID via Toolhelp (funciona até para processos protegidos como
+    // o dwm.exe, que OpenProcess nega). Atualizado no máximo 1x/s quando surge PID novo.
+    std::unordered_map<uint32_t, std::wstring> imageNames;
+    uint64_t imageNamesRefreshedQpc{0};
 
     void pumpLoop()
     {
@@ -139,12 +177,16 @@ struct PresentMonFrameBackend::Impl {
 
             std::lock_guard lock(mutex);
             for (const auto& ev : processes) {
+                if (ev.IsStartEvent && !ev.ImageFileName.empty()) {
+                    imageNames[ev.ProcessId] = ev.ImageFileName;
+                }
                 if (ev.IsStartEvent && _wcsicmp(ev.ImageFileName.c_str(), L"dwm.exe") == 0) {
                     dwmPid = ev.ProcessId;
                 }
                 if (!ev.IsStartEvent) {
                     windows.erase(ev.ProcessId);
                     apiCache.erase(ev.ProcessId);
+                    imageNames.erase(ev.ProcessId);
                 }
             }
             for (const auto& p : presents) {
@@ -190,27 +232,62 @@ struct PresentMonFrameBackend::Impl {
     }
 
     // Chamado com `mutex` travado.
-    uint32_t autoPickPid(uint64_t now) const
+    void refreshImageNames(uint64_t now)
     {
-        // 1) Processo da janela em primeiro plano, se estiver apresentando.
+        imageNamesRefreshedQpc = now;
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap == INVALID_HANDLE_VALUE) return;
+        imageNames.clear();
+        PROCESSENTRY32W pe{};
+        pe.dwSize = sizeof(pe);
+        for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
+            imageNames[pe.th32ProcessID] = pe.szExeFile;
+        }
+        CloseHandle(snap);
+    }
+
+    // Chamado com `mutex` travado. true = nunca é alvo de FPS (nós, System, DWM, shell).
+    bool isIgnoredPid(uint32_t pid, uint64_t now)
+    {
+        if (pid == 0 || pid == 4 || pid == selfPid || pid == dwmPid) return true;
+        auto it = imageNames.find(pid);
+        if (it == imageNames.end()
+            && (imageNamesRefreshedQpc == 0 || now - imageNamesRefreshedQpc > qpcFrequency)) {
+            refreshImageNames(now);
+            it = imageNames.find(pid);
+        }
+        return it != imageNames.end() && isShellProcessName(it->second);
+    }
+
+    // Chamado com `mutex` travado. 0 = nenhum jogo/app 3D (FPS/API ausentes).
+    uint32_t autoPickPid(uint64_t now)
+    {
+        const auto presenting = [&](const ProcessWindow& w) {
+            return w.lastQpc != 0 && !(now > w.lastQpc && now - w.lastQpc > kStaleSeconds * qpcFrequency);
+        };
+
+        // 1) Processo da janela em primeiro plano, se ele mesmo estiver apresentando
+        //    (exceto DWM/shell: a área de trabalho não é um jogo).
         DWORD foregroundPid = 0;
         if (HWND fg = GetForegroundWindow()) {
             GetWindowThreadProcessId(fg, &foregroundPid);
         }
-        if (foregroundPid != 0 && foregroundPid != dwmPid && foregroundPid != selfPid) {
+        if (foregroundPid != 0 && !isIgnoredPid(foregroundPid, now)) {
             const auto it = windows.find(foregroundPid);
-            if (it != windows.end() && it->second.lastQpc != 0
-                && !(now > it->second.lastQpc && now - it->second.lastQpc > kStaleSeconds * qpcFrequency)) {
+            if (it != windows.end() && presenting(it->second)) {
                 return foregroundPid;
             }
         }
 
-        // 2) Senão, o processo que mais apresentou no último segundo.
+        // 2) Senão, só um processo em tela cheia / flip independente (ex.: jogo em outro
+        //    monitor ou com o foco em outra janela). Renderizadores em segundo plano que
+        //    compõem na taxa do monitor (EACefSubProcess, steamwebhelper, Discord,
+        //    navegador...) NÃO contam: sem jogo, o FPS fica ausente.
         uint32_t best = 0;
         size_t bestCount = 0;
         for (const auto& [pid, w] : windows) {
-            if (pid == dwmPid || pid == selfPid || pid == 0 || pid == 4) continue;
-            if (w.lastQpc == 0 || (now > w.lastQpc && now - w.lastQpc > kStaleSeconds * qpcFrequency)) continue;
+            if (!presenting(w) || !isFullscreenPresentMode(w.presentMode)) continue;
+            if (isIgnoredPid(pid, now)) continue;
             size_t recent = 0;
             for (auto it = w.presentQpc.rbegin(); it != w.presentQpc.rend(); ++it) {
                 if (w.lastQpc - *it > qpcFrequency) break;

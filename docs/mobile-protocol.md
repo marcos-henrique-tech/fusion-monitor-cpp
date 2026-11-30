@@ -589,7 +589,7 @@ Métricas do jogo/aplicativo 3D em primeiro plano.
 
 | Campo | Tipo | Unidade | Nullable | Descrição |
 |---|---|---|---|---|
-| `active` | bool | — | não | `true` quando a captura está ativa para um processo. |
+| `active` | bool | — | não | `true` quando a captura está medindo um processo (`pid` ≠ `0`). |
 | `pid` | uint | — | não | PID do processo (`0` = nenhum). |
 | `process` | string | — | não | Nome do executável/jogo (`""` = nenhum). |
 | `api` | string | — | não | API gráfica: `"Direct3D 11"`, `"Direct3D 12"`, `"Vulkan"`, `"OpenGL"`… (`""` = desconhecida). Texto livre. |
@@ -600,8 +600,16 @@ Métricas do jogo/aplicativo 3D em primeiro plano.
 | `source` | string | — | não | `"PresentMon/ETW"` (Windows), `"LD_PRELOAD hook"` ou `"XCB Present"` (Linux), `""`. |
 | `status` | string | — | não | Motivo, **em português, para exibir**, quando não há dados (ex.: `"captura de FPS parada (sem jogo detectado)"`). `""` quando tudo ok. Não interprete por conteúdo. |
 
-**Sem jogo detectado:** `active=false`, `pid=0`, `process=""`, `fps`/`frameTimeMs`/`frameTimeP99Ms` = `null`,
-`status` com o motivo. O app mostra "Nenhum jogo" e continua exibindo CPU/GPU/RAM normalmente.
+**Sem jogo detectado:** `active=false`, `pid=0`, `process=""`, `api=""`, `fps`/`frameTimeMs`/`frameTimeP99Ms` = `null`,
+`status` com o motivo (no Windows, com a sessão ETW ativa, `status` fica `""`; texto só quando a captura está
+indisponível, ex. sem permissão). O app mostra "Nenhum jogo" e continua exibindo CPU/GPU/RAM normalmente.
+
+**Qual processo é medido (Windows):** o jogo detectado; senão o processo da janela em primeiro plano, **se ele
+mesmo** estiver apresentando quadros; senão um processo em tela cheia / flip independente (`presentMode`
+`"Hardware: …"`). Nunca entram o DWM (compõe a área de trabalho na taxa do monitor, ex. 75 Hz), o shell do
+Windows (explorer, menu Iniciar, pesquisa…) nem o próprio Fusion Monitor; renderizadores em segundo plano
+compostos (CEF de launchers como `EACefSubProcess.exe`/`steamwebhelper.exe`, Discord, navegador) também não.
+Sem jogo aberto, portanto, não aparece um FPS "fantasma" igual à taxa do monitor.
 
 ### 10.6 Exemplo real
 
@@ -622,9 +630,9 @@ Capturado no PC de desenvolvimento (Xeon E5-2690 v3 + RX 6750 XT, sem driver Paw
          "freqMHz":101,"powerW":14,"fanRpm":0,"voltageMv":843,"vramUsedMB":1695,
          "vramTotalMB":12272,"driver":"32.0.21045.29003"},
   "memory":{"totalBytes":34195185664,"usedBytes":13759090688,"freeBytes":20436094976,"usage":40.237},
-  "frame":{"active":true,"pid":8132,"process":"EACefSubProcess.exe","api":"Direct3D 11",
-           "fps":74.979,"frameTimeMs":13.337,"frameTimeP99Ms":14.446,
-           "presentMode":"Composed: Flip","source":"PresentMon/ETW","status":""}}}
+  "frame":{"active":false,"pid":0,"process":"","api":"",
+           "fps":null,"frameTimeMs":null,"frameTimeP99Ms":null,
+           "presentMode":"","source":"PresentMon/ETW","status":""}}}
 ```
 
 ## 11. Versionamento e compatibilidade

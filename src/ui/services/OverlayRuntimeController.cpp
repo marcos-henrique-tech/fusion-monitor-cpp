@@ -85,9 +85,10 @@ ny::domain::frame::FrameMetricsInfo OverlayRuntimeController::frameMetricsInfo()
         return info;
     }
     const auto m = m_frameMetricsService->currentMetrics();
-    info.captureActive = m.hookActive;
     info.processId     = static_cast<std::uint32_t>(m.processId > 0 ? m.processId
                                                                      : m_frameMetricsService->trackedPid());
+    // "active" = medindo um processo; sessão ETW ligada mas sem jogo/app 3D → false.
+    info.captureActive = m.hookActive && info.processId != 0;
     info.processName   = (m.processName.isEmpty() && m_state.gameDetected
                               ? m_state.detectedGameName : m.processName).toStdString();
     info.graphicsApi   = m.graphicsApi.toStdString();
