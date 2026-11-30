@@ -23,6 +23,7 @@
 #include <QtGui/qguiapplication_platform.h>
 
 #include "common/frame/IFrameMetricsBackend.hpp"
+#include "FpsTargetSettings.hpp"
 #if defined(Q_OS_WIN)
 #  include "windows/frame/ProcessGraphicsApiDetector.hpp"
 #endif
@@ -826,8 +827,22 @@ bool FrameMetricsService::hasPlatformBackend() {
     if (!m_backend && !m_backendChecked) {
         m_backendChecked = true;
         m_backend = ny::infra::common::frame::createPlatformFrameMetricsBackend();
+        if (m_backend) {
+            reloadTargetPolicy();
+        }
     }
     return m_backend != nullptr;
+}
+
+void FrameMetricsService::reloadTargetPolicy() {
+    if (!m_backend) {
+        return;
+    }
+    const auto settings = FpsTargetSettings::load();
+    m_backend->setTargetPolicy(settings.toPolicy());
+    qInfo().noquote() << "[FrameMetrics] regras de FPS:" << settings.allowlist.size() << "permitidos,"
+                      << settings.denylist.size() << "bloqueados, limiar de GPU 3D/Compute"
+                      << QStringLiteral("%1%").arg(settings.gpuThresholdPercent);
 }
 
 void FrameMetricsService::setTargetProcess(qint64 pid) {
@@ -885,6 +900,7 @@ void FrameMetricsService::pollPlatformBackend() {
         next.hookActive = true;
         if (const auto s = m_backend->sample()) {
             next.processId = s->processId;
+            next.selectionReason = QString::fromStdString(s->selectionReason);
             if (s->fps)            next.fps            = static_cast<float>(*s->fps);
             if (s->frameTimeMs)    next.frameTimeMs    = static_cast<float>(*s->frameTimeMs);
             if (s->frameTimeP99Ms) next.frameTimeP99Ms = static_cast<float>(*s->frameTimeP99Ms);
@@ -895,13 +911,21 @@ void FrameMetricsService::pollPlatformBackend() {
             next.graphicsApi = s->graphicsApi.empty() && sameProcess
                 ? m_metrics.graphicsApi : QString::fromStdString(s->graphicsApi);
             next.presentMode = QString::fromStdString(s->presentMode);
+        } else {
+            // Nenhum jogo/app 3D elegível (ou o alvo está na lista de bloqueados).
+            next.processId   = 0;
+            next.processName.clear();
+            next.graphicsApi.clear();
         }
     }
 
-    if (next.processId != m_metrics.processId || next.processName != m_metrics.processName) {
+    if (next.processId != m_metrics.processId || next.processName != m_metrics.processName
+        || next.selectionReason != m_metrics.selectionReason) {
         qInfo().noquote() << "[FrameMetrics] processo medido:"
                           << (next.processId > 0 ? QStringLiteral("%1 (%2)").arg(next.processId).arg(next.processName)
                                                  : QStringLiteral("nenhum"))
+                          << "motivo:" << (next.processId > 0 && !next.selectionReason.isEmpty()
+                                               ? next.selectionReason : QStringLiteral("-"))
                           << "api:" << next.graphicsApi << "modo:" << next.presentMode
                           << "fps:" << next.fps << "alvo:" << m_pid;
     }

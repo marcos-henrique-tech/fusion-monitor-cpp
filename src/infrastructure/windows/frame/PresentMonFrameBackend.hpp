@@ -33,6 +33,7 @@ public:
     bool start() override;
     void stop() override;
     void setTargetProcess(std::uint32_t pid) override;
+    void setTargetPolicy(const ny::infra::common::frame::FrameTargetPolicy& policy) override;
     [[nodiscard]] std::optional<ny::infra::common::frame::FrameMetricsSample> sample() override;
     [[nodiscard]] ny::infra::common::frame::FrameBackendState state() const override;
     [[nodiscard]] std::string statusMessage() const override;

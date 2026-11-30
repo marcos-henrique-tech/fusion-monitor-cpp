@@ -22,8 +22,10 @@ class QComboBox;
 class QGridLayout;
 class QLabel;
 class QLayout;
+class QPlainTextEdit;
 class QPushButton;
 class QSlider;
+class QSpinBox;
 class QWidget;
 
 namespace ny::ui::qt {
@@ -42,6 +44,7 @@ private:
     void refreshPreview();
     void updateValidationState();
     void saveAndAccept();
+    void loadFpsTargetSettings(bool defaults);
 
     QWidget* buildSectionCard(const QString& title, const QString& hint, QLayout* contentLayout);
     QWidget* buildPreviewMetricCard(const QString& metricId) const;
@@ -61,6 +64,9 @@ private:
     QWidget* m_previewSurface{ nullptr };
     QGridLayout* m_previewMetricsLayout{ nullptr };
     QPushButton* m_saveButton{ nullptr };
+    QPlainTextEdit* m_fpsAllowlistEdit{ nullptr };
+    QPlainTextEdit* m_fpsDenylistEdit{ nullptr };
+    QSpinBox* m_fpsGpuThresholdSpin{ nullptr };
     QHash<QString, QCheckBox*> m_metricChecks;
     QHash<QString, QComboBox*> m_metricDisplayCombos;
 };

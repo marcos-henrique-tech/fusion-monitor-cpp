@@ -64,6 +64,7 @@ public:
         QString presentMode;        ///< modo de apresentação (Windows/PresentMon)
         QString source;             ///< "PresentMon/ETW", "LD_PRELOAD hook", "XCB Present"
         QString statusText;         ///< motivo quando a captura está indisponível
+        QString selectionReason;    ///< por que o processo foi escolhido (Windows): "tela cheia", ...
     };
 
     explicit FrameMetricsService(QObject* parent = nullptr);
@@ -78,6 +79,10 @@ public:
     /// true quando há backend de plataforma (Windows/PresentMon): permite captura contínua
     /// em segundo plano, independente de jogo detectado. Não inicia a sessão.
     [[nodiscard]] bool hasPlatformBackend();
+
+    /// Relê fps/allowlist, fps/denylist e fps/gpuThresholdPercent (QSettings) e aplica no
+    /// backend de plataforma. Chamado ao criar o backend e ao salvar as configurações.
+    void reloadTargetPolicy();
 
     /// Intervalo de amostragem (ms) do FPS/frametime. Windows: frequência de leitura
     /// da janela deslizante do PresentMon (a janela de cálculo continua em ~1 s).

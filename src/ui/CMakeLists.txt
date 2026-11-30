@@ -18,6 +18,8 @@ add_library(ny_ui STATIC
         services/GameDetectionService.hpp
         services/FrameMetricsService.cpp
         services/FrameMetricsService.hpp
+        services/FpsTargetSettings.cpp
+        services/FpsTargetSettings.hpp
         services/OverlayRuntimeController.cpp
         services/OverlayRuntimeController.hpp
         viewmodels/DashboardViewModel.cpp

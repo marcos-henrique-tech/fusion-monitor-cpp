@@ -195,10 +195,14 @@ KnownGamesCatalog buildKnownGamesCatalog() {
         addGameDirectoriesFromRoot(roots, names, rootPath);
     }
 
+#ifndef Q_OS_WIN
+    // No Windows, ApplicationsLocation é o menu Iniciar: cada pasta ("Blender",
+    // "Visual Studio Code"...) virava nome de "jogo instalado".
     const QStringList appDirs = QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation);
     for (const QString& appDir : appDirs) {
         addGameDirectoriesFromRoot(roots, names, appDir);
     }
+#endif
 
     KnownGamesCatalog catalog;
     catalog.installRoots = roots.values();
@@ -305,7 +309,14 @@ std::optional<ActiveWindowInfo> detectActiveWindowInfo() {
         MONITORINFO monitorInfo{};
         monitorInfo.cbSize = sizeof(MONITORINFO);
         if (GetMonitorInfoW(monitor, &monitorInfo)) {
-            info.fullscreen = windowRect.left <= monitorInfo.rcMonitor.left
+            // Janela maximizada com barra de título passa uns pixels da borda do monitor
+            // (e cobre tudo quando a barra de tarefas está em outro monitor/oculta): não é
+            // tela cheia, senão qualquer app maximizado (Blender, IDE...) vira "jogo".
+            const LONG style = GetWindowLongW(foregroundWindow, GWL_STYLE);
+            const bool maximizedWithCaption = IsZoomed(foregroundWindow)
+                && (style & WS_CAPTION) == WS_CAPTION;
+            info.fullscreen = !maximizedWithCaption
+                && windowRect.left <= monitorInfo.rcMonitor.left
                 && windowRect.top <= monitorInfo.rcMonitor.top
                 && windowRect.right >= monitorInfo.rcMonitor.right
                 && windowRect.bottom >= monitorInfo.rcMonitor.bottom;

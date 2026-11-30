@@ -15,6 +15,8 @@
 #ifndef NY_FUSION_MONITOR_IFRAMEMETRICSBACKEND_HPP
 #define NY_FUSION_MONITOR_IFRAMEMETRICSBACKEND_HPP
 
+#include "common/frame/FrameTargetPolicy.hpp"
+
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -41,6 +43,9 @@ struct FrameMetricsSample final {
     std::uint32_t framesInWindow{0};
     std::string   graphicsApi;                ///< "Direct3D 12", "Vulkan", ...
     std::string   presentMode;                ///< "Hardware: Independent Flip", ...
+    /// Por que este processo foi escolhido: "jogo detectado", "tela cheia",
+    /// "lista de permitidos", "primeiro plano + GPU".
+    std::string   selectionReason;
 };
 
 class IFrameMetricsBackend {
@@ -51,14 +56,19 @@ public:
     virtual bool start() = 0;
     virtual void stop() = 0;
 
-    /// Processo alvo (preferido). 0 = automático: processo da janela em primeiro plano se
-    /// ele mesmo estiver apresentando; senão o que mais apresenta em tela cheia / flip
-    /// independente. Nunca DWM, shell do Windows (explorer, menu Iniciar...) nem nós mesmos;
-    /// renderizadores em segundo plano compostos (CEF de launchers, navegador) não contam.
+    /// Processo alvo (preferido). 0 = automático, segundo FrameTargetPolicy: apps da lista
+    /// de permitidos; jogos em tela cheia / flip independente; ou o app em primeiro plano
+    /// com uso de GPU 3D/Compute sustentado. Nunca DWM, shell do Windows, nós mesmos nem a
+    /// lista de bloqueados (navegadores, webviews, players de vídeo). O alvo explícito
+    /// também é ignorado se estiver na lista de bloqueados (e não na de permitidos).
     /// Sem candidato, sample() retorna nullopt (FPS/API ausentes).
     /// Se o alvo não apresenta há alguns segundos, sample() usa o automático e informa
     /// o processo realmente medido em FrameMetricsSample::processId/processName.
     virtual void setTargetProcess(std::uint32_t pid) = 0;
+
+    /// Regras de escolha do processo medido (listas e limiar de GPU). Sem efeito em
+    /// backends que não escolhem alvo sozinhos.
+    virtual void setTargetPolicy(const FrameTargetPolicy& policy) { (void)policy; }
 
     /// Métricas da janela mais recente; nullopt quando não há processo/dados.
     [[nodiscard]] virtual std::optional<FrameMetricsSample> sample() = 0;

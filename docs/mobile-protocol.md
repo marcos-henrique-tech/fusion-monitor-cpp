@@ -604,12 +604,35 @@ Métricas do jogo/aplicativo 3D em primeiro plano.
 `status` com o motivo (no Windows, com a sessão ETW ativa, `status` fica `""`; texto só quando a captura está
 indisponível, ex. sem permissão). O app mostra "Nenhum jogo" e continua exibindo CPU/GPU/RAM normalmente.
 
-**Qual processo é medido (Windows):** o jogo detectado; senão o processo da janela em primeiro plano, **se ele
-mesmo** estiver apresentando quadros; senão um processo em tela cheia / flip independente (`presentMode`
-`"Hardware: …"`). Nunca entram o DWM (compõe a área de trabalho na taxa do monitor, ex. 75 Hz), o shell do
-Windows (explorer, menu Iniciar, pesquisa…) nem o próprio Fusion Monitor; renderizadores em segundo plano
-compostos (CEF de launchers como `EACefSubProcess.exe`/`steamwebhelper.exe`, Discord, navegador) também não.
-Sem jogo aberto, portanto, não aparece um FPS "fantasma" igual à taxa do monitor.
+**Qual processo é medido (Windows):** só jogos e apps 3D/criação; nunca navegador nem player de vídeo.
+A regra, em ordem:
+
+1. **Nunca:** o DWM (compõe a área de trabalho na taxa do monitor, ex. 75 Hz), o shell do Windows
+   (explorer, menu Iniciar, pesquisa…) e o próprio Fusion Monitor.
+2. **Sempre medir** (lista de permitidos, se o processo está desenhando quadros): por padrão `blender`,
+   `unity`, `unrealeditor*`, `ue4editor*`, `ue5editor*`, `resolve`, `adobe premiere pro`, `afterfx`,
+   `cinema 4d`, `maya`, `3dsmax`, `houdini*`, Substance 3D Painter/Designer, `godot*`, `zbrush`,
+   `toolbag` (Marmoset), `vegas*`, e benchmarks (`superposition`, `heaven`, `valley`, `3dmark*`,
+   `furmark*`). **Vence a lista de bloqueados.**
+3. **Nunca medir** (lista de bloqueados), nem em tela cheia: navegadores (`chrome`, `msedge`,
+   `msedgewebview2`, `firefox`, `opera`, `brave`, `vivaldi`…), CEF/Electron/webviews (`*cefsubprocess`
+   como `EACefSubProcess.exe`, `*webhelper` como `steamwebhelper.exe`, `discord`, `spotify`, `code`…),
+   `obs64` e players de vídeo (`vlc`, `mpc-hc*`, `mpc-be*`, `mpv`, `potplayer*`, `video.ui`,
+   `microsoft.media.player`, `wmplayer`…). Vale também para o jogo detectado.
+4. **Tela cheia / flip independente** (`presentMode` `"Hardware: …"`): jogos.
+5. **Demais apps:** só se estiverem **em primeiro plano**, desenhando quadros **e** com uso de GPU
+   3D/Compute ≥ limiar (padrão **15%**) por ~2 s; deixam de contar após ~3 s abaixo de ~55% do limiar
+   (15% → ~8%). O uso vem dos contadores do Windows `\GPU Engine(pid_*_engtype_*)\Utilization Percentage`
+   (os do Gerenciador de Tarefas), somando por PID só os motores 3D, Compute e equivalentes
+   (`High Priority 3D/Compute`, `Graphics` da NVIDIA). Decodificação/codificação/processamento de
+   vídeo e Copy **não** contam, por isso um vídeo 4K não passa do limiar.
+
+O jogo detectado com certeza (jogo instalado reconhecido ou app em tela cheia) tem prioridade quando está
+desenhando quadros; parado há alguns segundos, ou detectado só por heurística fraca, vale a regra acima. As listas (nome do executável, sem diferenciar maiúsculas, `.exe` opcional, `*` curinga) e o
+limiar ficam em QSettings `fps/allowlist`, `fps/denylist`, `fps/gpuThresholdPercent` e na seção
+"4. Medição de FPS" da configuração do overlay. Sem processo elegível: `active=false`, `pid=0`,
+`process=""`, `api=""`, FPS `null`. Assim, sem jogo aberto não aparece um FPS "fantasma" igual à taxa do
+monitor, nem um FPS de vídeo ou de prévia 3D no navegador.
 
 ### 10.6 Exemplo real
 

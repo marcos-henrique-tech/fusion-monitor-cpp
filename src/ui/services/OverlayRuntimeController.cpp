@@ -63,6 +63,7 @@ OverlayRuntimeController::~OverlayRuntimeController() = default;
 
 void OverlayRuntimeController::reloadSettings() {
     m_settings->load();
+    m_frameMetricsService->reloadTargetPolicy();   // listas/limiar de FPS (diálogo de configuração)
     updateFromSettings();
 }
 
@@ -85,11 +86,14 @@ ny::domain::frame::FrameMetricsInfo OverlayRuntimeController::frameMetricsInfo()
         return info;
     }
     const auto m = m_frameMetricsService->currentMetrics();
-    info.processId     = static_cast<std::uint32_t>(m.processId > 0 ? m.processId
-                                                                     : m_frameMetricsService->trackedPid());
+    // Com a captura ativa, vale o processo realmente medido (0 = nenhum elegível, mesmo
+    // com um jogo detectado na lista de bloqueados); sem captura, o alvo configurado.
+    info.processId     = static_cast<std::uint32_t>(m.hookActive || m.processId > 0
+                                                        ? m.processId
+                                                        : m_frameMetricsService->trackedPid());
     // "active" = medindo um processo; sessão ETW ligada mas sem jogo/app 3D → false.
     info.captureActive = m.hookActive && info.processId != 0;
-    info.processName   = (m.processName.isEmpty() && m_state.gameDetected
+    info.processName   = (m.processName.isEmpty() && m_state.gameDetected && info.processId != 0
                               ? m_state.detectedGameName : m.processName).toStdString();
     info.graphicsApi   = m.graphicsApi.toStdString();
     if (m.hookActive && info.processId != 0) {
@@ -114,7 +118,11 @@ void OverlayRuntimeController::updateCaptureTarget(const QString& reason) {
 
     if (m_backgroundCapture) {
         // Windows: sessão contínua; só troca o alvo (jogo ou automático).
-        const qint64 target = game ? detection.processId : 0;
+        // Só detecção forte (jogo instalado / tela cheia) vira alvo fixo. A fraca (janela
+        // ativa + memória alta) pegava qualquer app grande em foco; esses ficam com a regra
+        // automática do backend (permitidos, tela cheia, primeiro plano + GPU 3D).
+        const bool strongGame = game && (detection.installedGameMatch || detection.fullscreenAppDetected);
+        const qint64 target = strongGame ? detection.processId : 0;
         if (!m_frameMetricsService->isRunning()) {
             m_frameMetricsService->start(target);
         } else if (m_frameMetricsService->trackedPid() != target) {

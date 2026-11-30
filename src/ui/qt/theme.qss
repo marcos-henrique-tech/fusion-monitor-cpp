@@ -232,6 +232,20 @@ QComboBox#overlayCombo::drop-down {
     border: none;
 }
 
+QPlainTextEdit#overlayListEdit,
+QSpinBox#overlaySpin {
+    background-color: #081420;
+    border: 1px solid #1A3046;
+    border-radius: 8px;
+    padding: 5px 8px;
+    color: #E5F1FF;
+}
+
+QPlainTextEdit#overlayListEdit:focus,
+QSpinBox#overlaySpin:focus {
+    border-color: #28506C;
+}
+
 QSlider#overlayOpacitySlider::groove:horizontal {
     height: 4px;
     background: #0D2030;

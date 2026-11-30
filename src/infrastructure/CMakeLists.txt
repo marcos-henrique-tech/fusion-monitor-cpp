@@ -21,6 +21,7 @@ target_sources(ny_infrastructure PRIVATE
         common/gpu/IGpuSensor.hpp
         common/IMemorySensor.hpp
         common/frame/IFrameMetricsBackend.hpp
+        common/frame/FrameTargetPolicy.hpp
         common/frame/FrameMetricsBackendFactory.cpp
 
         stub/factory/StubProviderFactory.cpp
@@ -267,6 +268,8 @@ if(WIN32)
             target_sources(ny_infrastructure PRIVATE
                     windows/frame/PresentMonFrameBackend.cpp
                     windows/frame/PresentMonFrameBackend.hpp
+                    windows/frame/GpuEngineUsageReader.cpp
+                    windows/frame/GpuEngineUsageReader.hpp
             )
             target_link_libraries(ny_infrastructure PRIVATE ny_presentdata)
             target_compile_definitions(ny_infrastructure PRIVATE NY_HAS_PRESENTMON=1)
