@@ -56,7 +56,31 @@ add_library(ny_ui STATIC
         qt/OverlayWindow.hpp
         qt/MainWindow.cpp
         qt/MainWindow.hpp
+
+        # Servidor LAN do app mobile (WebSocket + protocolo nyfm v1, pareamento, mDNS)
+        remote/WebSocketServer.cpp
+        remote/WebSocketServer.hpp
+        remote/MobileServer.cpp
+        remote/MobileServer.hpp
+        remote/PairingManager.cpp
+        remote/PairingManager.hpp
+        remote/PairingQr.cpp
+        remote/PairingQr.hpp
+        remote/ServiceAdvertiser.cpp
+        remote/ServiceAdvertiser.hpp
 )
+
+# QR Code generator (Nayuki, MIT — compatível com GPL-3), código de terceiros sem alterações.
+add_library(ny_qrcodegen STATIC
+        ${CMAKE_SOURCE_DIR}/third_party/qrcodegen/qrcodegen.cpp
+        ${CMAKE_SOURCE_DIR}/third_party/qrcodegen/qrcodegen.hpp
+)
+target_include_directories(ny_qrcodegen PUBLIC ${CMAKE_SOURCE_DIR}/third_party/qrcodegen)
+if (MSVC)
+    target_compile_options(ny_qrcodegen PRIVATE /W0)
+else ()
+    target_compile_options(ny_qrcodegen PRIVATE -w)
+endif ()
 
 set_target_properties(ny_ui PROPERTIES
         AUTOMOC ON
@@ -77,10 +101,13 @@ target_link_libraries(ny_ui
         Qt6::Widgets
         Qt6::Concurrent
         Qt6::Network
+        PRIVATE
+        ny_qrcodegen
 )
 
 if (WIN32)
-    target_link_libraries(ny_ui PUBLIC Psapi)
+    # dnsapi: anúncio DNS-SD/mDNS nativo (DnsServiceRegister)
+    target_link_libraries(ny_ui PUBLIC Psapi dnsapi)
 endif()
 
 # ── XCB Present: contagem real de FPS via eventos de apresentação de frames ──
