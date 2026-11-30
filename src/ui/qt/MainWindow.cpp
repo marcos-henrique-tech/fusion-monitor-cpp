@@ -6,19 +6,20 @@
 #include "MainWindow.hpp"
 
 #include <QApplication>
+#include <QCloseEvent>
 #include <QDialog>
-#include <QFile>
+#include <QEvent>
+#include <QTimer>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QStyle>
 #include <QToolButton>
 #include <QVBoxLayout>
-#include <QRegularExpression>
 
+#include "app/MonitorRuntime.hpp"
 #include "dashboard/DashboardPage.hpp"
 #include "OverlaySettingsDialog.hpp"
-#include "OverlayWindow.hpp"
 #include "services/OverlayRuntimeController.hpp"
 #include "viewmodels/DashboardViewModel.hpp"
 
@@ -150,11 +151,9 @@ void MainWindow::buildTopbar(QWidget* topWidget) {
 }
 
 // ── Constructor ───────────────────────────────────────────────────────────────
-MainWindow::MainWindow(QWidget* parent)
+MainWindow::MainWindow(ny::ui::app::MonitorRuntime& runtime, QWidget* parent)
     : QMainWindow(parent)
-    , m_overlayWindow(std::make_unique<ny::ui::qt::OverlayWindow>())
-    , m_viewModel(std::make_unique<ny::ui::viewmodels::DashboardViewModel>())
-    , m_overlayRuntimeController(std::make_unique<ny::ui::services::OverlayRuntimeController>())
+    , m_runtime(runtime)
 {
     setWindowTitle("NyFusion Monitor");
     resize(1360, 820);
@@ -209,25 +208,43 @@ MainWindow::MainWindow(QWidget* parent)
     m_dashboardPage = new ny::ui::dashboard::DashboardPage(contentArea);
     contentLayout->addWidget(m_dashboardPage, 1);
 
-    applyTheme();
     wireSignals();
-    m_overlayWindow->setRuntimeState(m_overlayRuntimeController->currentState());
+    // A janela pode abrir com a captura já rodando há tempo: mostra o estado atual.
+    refreshDashboard();
     refreshOverlayRuntimeStatus();
 }
 
 MainWindow::~MainWindow() = default;
 
+void MainWindow::closeEvent(QCloseEvent* event) {
+    if (m_hideOnClose) {
+        // Fechar a janela não para a captura: o processo segue em segundo plano.
+        event->ignore();
+        hide();
+        return;
+    }
+    event->accept();
+    emit quitRequested();
+}
+
+void MainWindow::changeEvent(QEvent* event) {
+    QMainWindow::changeEvent(event);
+    if (event->type() == QEvent::WindowStateChange && m_hideOnMinimize && isMinimized()) {
+        // Esconde na bandeja depois que o Windows terminar a animação de minimizar.
+        QTimer::singleShot(0, this, [this]() {
+            if (isMinimized()) {
+                hide();
+                setWindowState(windowState() & ~Qt::WindowMinimized);
+            }
+        });
+    }
+}
+
 void MainWindow::openOverlaySettingsDialog() {
     OverlaySettingsDialog dialog(this);
     dialog.exec();
 
-    if (m_overlayRuntimeController) {
-        m_overlayRuntimeController->reloadSettings();
-    }
-    if (m_overlayWindow) {
-        m_overlayWindow->reloadSettings();
-        m_overlayWindow->setRuntimeState(m_overlayRuntimeController->currentState());
-    }
+    m_runtime.reloadOverlaySettings();
 
     if (m_activeSideBtn) {
         m_activeSideBtn->setChecked(true);
@@ -238,11 +255,11 @@ void MainWindow::openOverlaySettingsDialog() {
 }
 
 void MainWindow::refreshOverlayRuntimeStatus() {
-    if (!m_overlayRuntimeController || !m_overlayStatusBadge || !m_overlayDetailLabel) {
+    if (!m_overlayStatusBadge || !m_overlayDetailLabel) {
         return;
     }
 
-    const auto runtimeState = m_overlayRuntimeController->currentState();
+    const auto runtimeState = m_runtime.capture().currentState();
     m_overlayStatusBadge->setText(runtimeState.summaryText.toUpper());
     m_overlayStatusBadge->setProperty("active", runtimeState.overlayActive);
     m_overlayStatusBadge->setProperty("waiting", runtimeState.configuredEnabled && !runtimeState.overlayActive);
@@ -252,77 +269,18 @@ void MainWindow::refreshOverlayRuntimeStatus() {
     m_overlayStatusBadge->style()->polish(m_overlayStatusBadge);
 }
 
-// ── applyTheme ────────────────────────────────────────────────────────────────
-void MainWindow::applyTheme() {
-    QFile file(":/styles/theme.qss");
-    if (file.open(QFile::ReadOnly | QFile::Text)) {
-        qApp->setStyleSheet(QString::fromUtf8(file.readAll()));
-        file.close();
-    }
+void MainWindow::refreshDashboard() {
+    const auto& dashboard = m_runtime.dashboard();
+    m_dashboardPage->updateDashboard(dashboard.cpuData(), dashboard.memoryData(), dashboard.gpusData());
 }
 
 // ── wireSignals ───────────────────────────────────────────────────────────────
+// Conexões com contexto `this`: somem sozinhas se a janela for destruída.
 void MainWindow::wireSignals() {
-    connect(
-        m_viewModel.get(),
-        &ny::ui::viewmodels::DashboardViewModel::dashboardUpdated,
-        this,
-        [this]() {
-            m_dashboardPage->updateDashboard(
-                m_viewModel->cpuData(),
-                m_viewModel->memoryData(),
-                m_viewModel->gpusData()
-            );
-
-            const auto gpus = m_viewModel->gpusData();
-            if (!gpus.isEmpty()) {
-                static const QRegularExpression re(QStringLiteral(R"([-+]?\d+(?:[\.,]\d+)?)"));
-                const auto match = re.match(gpus.first().usage);
-                if (match.hasMatch()) {
-                    bool ok = false;
-                    const float gpuUsagePercent = match.captured(0).replace(',', '.').toFloat(&ok);
-                    if (ok && m_overlayRuntimeController) {
-                        m_overlayRuntimeController->setGpuUsagePercent(gpuUsagePercent);
-                    }
-                }
-            }
-
-            if (m_overlayWindow) {
-                m_overlayWindow->updateMetrics(
-                    m_viewModel->cpuData(),
-                    m_viewModel->memoryData(),
-                    m_viewModel->gpusData()
-                );
-            }
-        }
-    );
-
-    connect(
-        m_overlayRuntimeController.get(),
-        &ny::ui::services::OverlayRuntimeController::stateChanged,
-        this,
-        [this]() {
-            refreshOverlayRuntimeStatus();
-            if (m_overlayWindow) {
-                m_overlayWindow->setRuntimeState(m_overlayRuntimeController->currentState());
-            }
-        }
-    );
-
-    // Métricas de frame → snapshot agregado (captura em segundo plano, independe do overlay)
-    connect(
-        m_overlayRuntimeController.get(),
-        &ny::ui::services::OverlayRuntimeController::frameMetricsUpdated,
-        this,
-        [this]() {
-            if (const auto hub = m_viewModel->metricsHub()) {
-                hub->updateFrameMetrics(m_overlayRuntimeController->frameMetricsInfo());
-            }
-        }
-    );
-    if (const auto hub = m_viewModel->metricsHub()) {
-        hub->updateFrameMetrics(m_overlayRuntimeController->frameMetricsInfo());   // estado inicial
-    }
+    // Atualiza mesmo escondida: o histórico dos gráficos fica contínuo (widgets ocultos não pintam).
+    connect(&m_runtime, &ny::ui::app::MonitorRuntime::hardwareUpdated, this, &MainWindow::refreshDashboard);
+    connect(&m_runtime, &ny::ui::app::MonitorRuntime::captureStateChanged,
+            this, &MainWindow::refreshOverlayRuntimeStatus);
 }
 
 } // namespace ny::ui::qt

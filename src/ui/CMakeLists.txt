@@ -3,7 +3,11 @@ find_package(Qt6 COMPONENTS Core Widgets Concurrent Network REQUIRED)
 qt6_add_resources(ny_ui "resources.qrc")
 
 add_library(ny_ui STATIC
-        # Instância única (trava + canal local)
+        # Runtime do processo (independe da janela): coleta, captura, bandeja, instância única
+        app/MonitorRuntime.cpp
+        app/MonitorRuntime.hpp
+        app/AppShell.cpp
+        app/AppShell.hpp
         app/SingleInstance.cpp
         app/SingleInstance.hpp
 
