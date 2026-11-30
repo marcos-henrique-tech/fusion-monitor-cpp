@@ -10,6 +10,8 @@ add_library(ny_ui STATIC
         app/AppShell.hpp
         app/SingleInstance.cpp
         app/SingleInstance.hpp
+        app/AppIcons.cpp
+        app/AppIcons.hpp
 
         # Services & ViewModel (backend bridge)
         services/HardwareBackendService.cpp

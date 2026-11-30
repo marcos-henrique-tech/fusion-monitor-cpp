@@ -31,6 +31,7 @@ class MainWindow;
 namespace ny::ui::app {
 
 class MonitorRuntime;
+class ShellThemeWatcher;
 
 struct LaunchOptions final {
     bool background{false};   ///< inicia sem janela, só na bandeja
@@ -57,6 +58,7 @@ public:
 private:
     void setupTray();
     void updateTrayToolTip();
+    void applyIcons();                ///< troca a variante da logo quando o tema muda
     static void applyTheme();
 
     LaunchOptions m_options;
@@ -65,6 +67,7 @@ private:
     QSystemTrayIcon*                      m_tray{nullptr};
     std::unique_ptr<ny::ui::qt::MainWindow> m_window;
     QString                               m_trayToolTip;
+    ShellThemeWatcher*                    m_themeWatcher{nullptr};
 };
 
 } // namespace ny::ui::app

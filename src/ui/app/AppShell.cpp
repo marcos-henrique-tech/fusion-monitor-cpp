@@ -9,53 +9,25 @@
 #include <QAction>
 #include <QDebug>
 #include <QFile>
-#include <QFont>
-#include <QIcon>
 #include <QMenu>
-#include <QPainter>
-#include <QPixmap>
 #include <QSystemTrayIcon>
 
+#include "AppIcons.hpp"
 #include "MonitorRuntime.hpp"
 #include "qt/MainWindow.hpp"
 #include "services/OverlayRuntimeController.hpp"
 
 namespace ny::ui::app {
 
-namespace {
-
-/// Ícone gerado em runtime (o projeto ainda não tem arte de ícone).
-QIcon makeAppIcon() {
-    QIcon icon;
-    for (const int size : {16, 20, 24, 32, 48, 64}) {
-        QPixmap pixmap(size, size);
-        pixmap.fill(Qt::transparent);
-        QPainter painter(&pixmap);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor(0x0B, 0x1A, 0x2A));
-        const qreal radius = size * 0.22;
-        painter.drawRoundedRect(QRectF(0, 0, size, size), radius, radius);
-        painter.setPen(QColor(0x00, 0xCC, 0xFF));
-        QFont font = painter.font();
-        font.setBold(true);
-        font.setPixelSize(qMax(7, static_cast<int>(size * 0.5)));
-        painter.setFont(font);
-        painter.drawText(QRectF(0, 0, size, size), Qt::AlignCenter, QStringLiteral("NF"));
-        painter.end();
-        icon.addPixmap(pixmap);
-    }
-    return icon;
-}
-
-} // namespace
-
 AppShell::AppShell(const LaunchOptions& options, QObject* parent)
     : QObject(parent)
     , m_options(options)
 {
     QApplication::setQuitOnLastWindowClosed(false);   // quem decide sair é o AppShell
-    QApplication::setWindowIcon(makeAppIcon());
+    // Logo FM+ (janela/barra de tarefas/bandeja) conforme o tema da barra de tarefas.
+    m_themeWatcher = new ShellThemeWatcher(this);
+    QApplication::setWindowIcon(AppIcons::appIcon(m_themeWatcher->current()));
+    connect(m_themeWatcher, &ShellThemeWatcher::themeChanged, this, &AppShell::applyIcons);
     applyTheme();
 
     m_runtime = std::make_unique<MonitorRuntime>();
@@ -141,11 +113,24 @@ void AppShell::showMainWindow() {
         m_window->setHideOnMinimize(m_tray != nullptr);
         m_window->setHideOnClose(m_tray != nullptr || m_options.headless || m_options.background);
         connect(m_window.get(), &ny::ui::qt::MainWindow::quitRequested, this, &AppShell::quit);
+        m_window->setWindowIcon(QApplication::windowIcon());
         qInfo().noquote() << "[App] janela principal criada";
     }
     m_window->showNormal();
     m_window->raise();
     m_window->activateWindow();
+}
+
+void AppShell::applyIcons() {
+    const QIcon icon = AppIcons::appIcon(m_themeWatcher->current());
+    QApplication::setWindowIcon(icon);
+    if (m_tray) {
+        m_tray->setIcon(icon);
+    }
+    if (m_window) {
+        m_window->setWindowIcon(icon);
+    }
+    qInfo().noquote() << "[App] tema da barra de tarefas mudou; ícones atualizados";
 }
 
 void AppShell::handleCommand(const QString& command) {
