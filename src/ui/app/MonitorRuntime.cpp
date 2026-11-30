@@ -5,8 +5,10 @@
  */
 #include "MonitorRuntime.hpp"
 
+#include <QDebug>
 #include <QRegularExpression>
 
+#include "SampleInterval.hpp"
 #include "qt/OverlayWindow.hpp"
 #include "services/MetricsHub.hpp"
 #include "services/OverlayRuntimeController.hpp"
@@ -16,6 +18,7 @@ namespace ny::ui::app {
 
 MonitorRuntime::MonitorRuntime(QObject* parent)
     : QObject(parent)
+    , m_sampleIntervalMs(sampling::kDefaultIntervalMs)
     , m_dashboard(std::make_unique<ny::ui::viewmodels::DashboardViewModel>())
     , m_capture(std::make_unique<ny::ui::services::OverlayRuntimeController>())
     , m_overlay(std::make_unique<ny::ui::qt::OverlayWindow>())
@@ -64,6 +67,22 @@ void MonitorRuntime::reloadOverlaySettings() {
     m_capture->reloadSettings();
     m_overlay->reloadSettings();
     m_overlay->setRuntimeState(m_capture->currentState());
+}
+
+bool MonitorRuntime::setSampleIntervalMs(const int intervalMs) {
+    if (!sampling::isAllowedInterval(intervalMs)) {
+        return false;
+    }
+    if (intervalMs != m_sampleIntervalMs) {
+        m_sampleIntervalMs = intervalMs;
+        // A coleta de hardware dita a cadência dos snapshots (MetricsHub publica a cada
+        // leitura); o FPS é lido no mesmo ritmo para o snapshot sair com dados frescos.
+        m_dashboard->setRefreshIntervalMs(intervalMs);
+        m_capture->setSampleIntervalMs(intervalMs);
+        qInfo().noquote() << "[Runtime] intervalo de amostragem:" << intervalMs << "ms";
+        emit sampleIntervalChanged(intervalMs);
+    }
+    return true;
 }
 
 void MonitorRuntime::onHardwareUpdated() {

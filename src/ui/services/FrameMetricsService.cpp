@@ -192,8 +192,16 @@ void FrameMetricsService::start(qint64 pid) {
         findAndTrackGameWindows(pid);
     }
 
+    m_tickClock.start();
     m_fpsTimer.start();
     m_pollTimer.start();
+}
+
+void FrameMetricsService::setSampleIntervalMs(const int intervalMs) {
+    if (intervalMs <= 0 || intervalMs == m_fpsTimer.interval()) {
+        return;
+    }
+    m_fpsTimer.setInterval(intervalMs);   // se ativo, o QTimer reinicia com o novo intervalo
 }
 
 void FrameMetricsService::addPid(qint64 pid) {
@@ -306,7 +314,9 @@ void FrameMetricsService::onFpsTick() {
     newMetrics.hookActive  = fromHook;
     newMetrics.processId   = m_pid;
     newMetrics.source      = fromHook ? QStringLiteral("LD_PRELOAD hook") : QStringLiteral("XCB Present");
-    newMetrics.fps         = static_cast<float>(framesThisTick);
+    // Frames contados no tick ÷ tempo real decorrido (o intervalo é configurável).
+    const qint64 elapsedMs = m_tickClock.isValid() ? m_tickClock.restart() : m_fpsTimer.interval();
+    newMetrics.fps         = static_cast<float>(framesThisTick * 1000.0 / static_cast<double>(qMax<qint64>(1, elapsedMs)));
     newMetrics.frameTimeMs = (newMetrics.fps > 0.1f) ? 1000.0f / newMetrics.fps : 0.0f;
 
     const bool changed = qAbs(newMetrics.fps - m_metrics.fps) > 0.5f

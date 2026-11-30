@@ -63,6 +63,11 @@ namespace ny::ui::viewmodels {
         [[nodiscard]] MemoryViewData memoryData() const;
         [[nodiscard]] QString statusText() const;
         [[nodiscard]] const QList<GpuViewData>& gpusData() const;
+
+        /// Intervalo da coleta de hardware (ms). A coleta roda numa thread do pool;
+        /// se uma leitura ainda estiver em andamento, o tick seguinte é pulado.
+        void setRefreshIntervalMs(int intervalMs);
+        [[nodiscard]] int refreshIntervalMs() const { return m_refreshTimer.interval(); }
         [[nodiscard]] std::shared_ptr<ny::application::services::MetricsHub> metricsHub() const {
             return m_backendService ? m_backendService->metricsHub() : nullptr;
         }

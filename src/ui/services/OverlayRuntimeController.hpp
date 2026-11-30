@@ -64,6 +64,8 @@ public:
 
     void reloadSettings();
     void setGpuUsagePercent(float percent);
+    /// Intervalo de amostragem do FPS/frametime (ms).
+    void setSampleIntervalMs(int intervalMs);
     [[nodiscard]] RuntimeState currentState() const;
 
     /// Métricas de frame no formato de domínio (para o MetricsSnapshot / modo em segundo plano).

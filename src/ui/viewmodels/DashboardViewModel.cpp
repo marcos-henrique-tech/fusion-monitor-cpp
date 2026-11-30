@@ -53,6 +53,13 @@ namespace ny::ui::viewmodels {
         return m_memoryData;
     }
 
+    void DashboardViewModel::setRefreshIntervalMs(const int intervalMs) {
+        if (intervalMs <= 0 || intervalMs == m_refreshTimer.interval()) {
+            return;
+        }
+        m_refreshTimer.setInterval(intervalMs);
+    }
+
     QString DashboardViewModel::statusText() const {
         return m_statusText;
     }

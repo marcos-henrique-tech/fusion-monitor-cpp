@@ -56,14 +56,23 @@ public:
     /// Relê as configurações do overlay (após o diálogo de configuração).
     void reloadOverlaySettings();
 
+    /// Intervalo de amostragem global (ms): coleta de hardware, leitura de FPS/frametime
+    /// e publicação de snapshots. Só aceita valores de sampling::kAllowedIntervalsMs.
+    /// Retorna false (sem alterar nada) para valores inválidos.
+    bool setSampleIntervalMs(int intervalMs);
+    [[nodiscard]] int sampleIntervalMs() const { return m_sampleIntervalMs; }
+
 signals:
     void hardwareUpdated();        ///< nova leitura de hardware (≈1 Hz)
     void captureStateChanged();    ///< estado de jogo/overlay/captura mudou
-    void frameMetricsUpdated();    ///< nova amostra de frame (≈1 Hz), já publicada no hub
+    void frameMetricsUpdated();    ///< nova amostra de frame, já publicada no hub
+    void sampleIntervalChanged(int intervalMs);
 
 private:
     void onHardwareUpdated();
     void publishFrameMetrics();
+
+    int m_sampleIntervalMs;
 
     // Destruição em ordem explícita no destrutor (captura → hardware → overlay).
     std::unique_ptr<ny::ui::viewmodels::DashboardViewModel>       m_dashboard;

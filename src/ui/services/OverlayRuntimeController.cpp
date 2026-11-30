@@ -70,6 +70,10 @@ void OverlayRuntimeController::setGpuUsagePercent(const float percent) {
     m_gameDetectionService->setGpuUsagePercent(percent);
 }
 
+void OverlayRuntimeController::setSampleIntervalMs(const int intervalMs) {
+    m_frameMetricsService->setSampleIntervalMs(intervalMs);
+}
+
 OverlayRuntimeController::RuntimeState OverlayRuntimeController::currentState() const {
     return m_state;
 }

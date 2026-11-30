@@ -30,6 +30,7 @@
 #define NY_FUSION_MONITOR_FRAME_METRICS_SERVICE_HPP
 
 #include <QAbstractNativeEventFilter>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QSet>
 #include <QString>
@@ -77,6 +78,11 @@ public:
     /// true quando há backend de plataforma (Windows/PresentMon): permite captura contínua
     /// em segundo plano, independente de jogo detectado. Não inicia a sessão.
     [[nodiscard]] bool hasPlatformBackend();
+
+    /// Intervalo de amostragem (ms) do FPS/frametime. Windows: frequência de leitura
+    /// da janela deslizante do PresentMon (a janela de cálculo continua em ~1 s).
+    /// Linux: duração da janela de contagem de frames (FPS normalizado pelo tempo real).
+    void setSampleIntervalMs(int intervalMs);
     /// Troca o processo alvo sem reiniciar a sessão (0 = automático). Só com backend.
     void setTargetProcess(qint64 pid);
 
@@ -119,7 +125,8 @@ private:
     void unregisterAll();
 
     // ── Timers ──────────────────────────────────────────────────────────────
-    QTimer m_fpsTimer;   ///< 1 segundo
+    QTimer m_fpsTimer;   ///< intervalo de amostragem (padrão 1 s)
+    QElapsedTimer m_tickClock;   ///< tempo real entre ticks (FPS no Linux)
     QTimer m_pollTimer;  ///< 2 segundos
 
     // ── Estado geral ─────────────────────────────────────────────────────────
