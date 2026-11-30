@@ -223,10 +223,18 @@ MainWindow::MainWindow(ny::ui::app::MonitorRuntime& runtime, QWidget* parent)
 MainWindow::~MainWindow() = default;
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+    // Sair, --quit e logoff/desligamento precisam aceitar o close. Se ignorar
+    // aqui, o Windows pode prender o encerramento e o processo não termina.
+    if (m_quitting || qApp->isSavingSession()) {
+        event->accept();
+        return;
+    }
     if (m_hideOnClose) {
         // Fechar a janela não para a captura: o processo segue em segundo plano.
+        // hide() também tira o app da barra de tarefas; o ícone fica na bandeja.
         event->ignore();
         hide();
+        emit hiddenToTray();
         return;
     }
     event->accept();
@@ -235,13 +243,15 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 
 void MainWindow::changeEvent(QEvent* event) {
     QMainWindow::changeEvent(event);
-    if (event->type() == QEvent::WindowStateChange && m_hideOnMinimize && isMinimized()) {
+    if (event->type() == QEvent::WindowStateChange && m_hideOnMinimize && !m_quitting && isMinimized()) {
         // Esconde na bandeja depois que o Windows terminar a animação de minimizar.
         QTimer::singleShot(0, this, [this]() {
-            if (isMinimized()) {
-                hide();
-                setWindowState(windowState() & ~Qt::WindowMinimized);
+            if (m_quitting || !isMinimized()) {
+                return;
             }
+            hide();
+            setWindowState(windowState() & ~Qt::WindowMinimized);
+            emit hiddenToTray();
         });
     }
 }

@@ -10,7 +10,10 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QFile>
+#include <QGuiApplication>
 #include <QMenu>
+#include <QSessionManager>
+#include <QSettings>
 #include <QSystemTrayIcon>
 
 #include "AppIcons.hpp"
@@ -45,6 +48,16 @@ AppShell::AppShell(const LaunchOptions& options, QObject* parent)
     if (!m_options.headless && QSystemTrayIcon::isSystemTrayAvailable()) {
         setupTray();
     }
+
+    // Logoff/desligamento e o fim do event loop não podem cair no hide-on-close.
+    connect(qApp, &QGuiApplication::commitDataRequest, this, [this](QSessionManager&) {
+        quit();
+    }, Qt::DirectConnection);
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this]() {
+        if (m_window) {
+            m_window->setQuitting(true);
+        }
+    });
 
     const bool startHidden = m_options.background || m_options.headless;
     if (!startHidden) {
@@ -121,12 +134,12 @@ void AppShell::updateTrayToolTip() {
 void AppShell::showMainWindow() {
     if (!m_window) {
         m_window = std::make_unique<ny::ui::qt::MainWindow>(*m_runtime);
-        // Com bandeja: fechar/minimizar esconde. Headless (sem bandeja): fechar volta ao
-        // modo headless. Sem bandeja no modo normal: fechar encerra, como antes.
+        // Com bandeja: fechar/minimizar esconde. Sem bandeja, o X encerra o app.
         m_window->setHideOnMinimize(m_tray != nullptr);
-        m_window->setHideOnClose(m_tray != nullptr || m_options.headless || m_options.background);
+        m_window->setHideOnClose(m_tray != nullptr);
         connect(m_window.get(), &ny::ui::qt::MainWindow::quitRequested, this, &AppShell::quit);
         connect(m_window.get(), &ny::ui::qt::MainWindow::mobileRequested, this, &AppShell::showMobilePairing);
+        connect(m_window.get(), &ny::ui::qt::MainWindow::hiddenToTray, this, &AppShell::showCloseToTrayHintOnce);
         m_window->setWindowIcon(QApplication::windowIcon());
         qInfo().noquote() << "[App] janela principal criada";
     }
@@ -187,8 +200,28 @@ QString AppShell::handleCommand(const QString& command) {
 }
 
 void AppShell::quit() {
+    if (m_window) {
+        m_window->setQuitting(true);
+    }
     qInfo().noquote() << "[App] encerrando (parando captura e sessão ETW)";
     QCoreApplication::quit();
+}
+
+void AppShell::showCloseToTrayHintOnce() {
+    if (!m_tray) {
+        return;
+    }
+    QSettings settings(QStringLiteral("Nyfari"), QStringLiteral("NyFusionMonitor"));
+    const QString key = QStringLiteral("ui/closeToTrayHintShown");
+    if (settings.value(key, false).toBool()) {
+        return;
+    }
+    settings.setValue(key, true);
+    m_tray->showMessage(
+        QStringLiteral("NyFusion Monitor"),
+        QStringLiteral("O NyFusion Monitor continua rodando na bandeja. Clique no ícone para reabrir."),
+        QSystemTrayIcon::Information,
+        4000);
 }
 
 } // namespace ny::ui::app

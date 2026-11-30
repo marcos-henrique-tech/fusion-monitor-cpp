@@ -67,6 +67,7 @@ private:
     void updateTrayToolTip();
     void applyIcons();                ///< troca a variante da logo quando o tema muda
     static void applyTheme();
+    void showCloseToTrayHintOnce();   ///< balão da primeira vez que a janela vai pra bandeja
 
     LaunchOptions m_options;
     std::unique_ptr<MonitorRuntime>       m_runtime;

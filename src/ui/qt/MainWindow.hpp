@@ -35,16 +35,20 @@ public:
     explicit MainWindow(ny::ui::app::MonitorRuntime& runtime, QWidget* parent = nullptr);
     ~MainWindow() override;
 
-    /// true = fechar só esconde (bandeja/headless); false = fechar pede para sair.
+    /// true = fechar só esconde na bandeja; false = fechar pede para sair.
     void setHideOnClose(bool hide) { m_hideOnClose = hide; }
     /// true = minimizar esconde na bandeja.
     void setHideOnMinimize(bool hide) { m_hideOnMinimize = hide; }
+    /// true = closeEvent aceita o fechamento (Sair, --quit, logoff/desligamento).
+    void setQuitting(bool quitting) { m_quitting = quitting; }
 
 signals:
     /// Fechar a janela sem bandeja: o usuário quer sair do app.
     void quitRequested();
     /// Botão "MOBILE": abrir a tela de conexão/pareamento do app mobile.
     void mobileRequested();
+    /// A janela foi escondida na bandeja (X ou minimizar).
+    void hiddenToTray();
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -61,6 +65,7 @@ private:
     ny::ui::app::MonitorRuntime& m_runtime;
     bool m_hideOnClose{false};
     bool m_hideOnMinimize{false};
+    bool m_quitting{false};
 
     // ── Sidebar ──────────────────────────────────────────────────────────
     QFrame*      m_sidebar      { nullptr };
