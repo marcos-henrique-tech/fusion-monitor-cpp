@@ -127,3 +127,4 @@ Desktop.ini
 /bin/Debug/ny_fusion_monitor
 /bin/Release/ny_fusion_monitor
 /.vs
+/CMakeUserPresets.json
