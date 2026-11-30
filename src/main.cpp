@@ -98,6 +98,9 @@ void detachOwnConsole() {
 
 int main(int argc, char* argv[]) {
     enforceXWaylandIfNeeded();
+    // resources.qrc (tema e ícones FM+) é compilado na biblioteca estática ny_ui: sem
+    // isso o linker descarta o registro e :/icons/... e :/styles/... ficam vazios.
+    Q_INIT_RESOURCE(resources);
 
     QApplication app(argc, argv);
     QCoreApplication::setApplicationVersion(QStringLiteral("0.2.0"));

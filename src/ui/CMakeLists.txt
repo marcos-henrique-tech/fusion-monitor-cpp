@@ -1,7 +1,5 @@
 find_package(Qt6 COMPONENTS Core Widgets Concurrent Network REQUIRED)
 
-qt6_add_resources(ny_ui "resources.qrc")
-
 add_library(ny_ui STATIC
         # Runtime do processo (independe da janela): coleta, captura, bandeja, instância única
         app/MonitorRuntime.cpp
@@ -83,6 +81,12 @@ if (MSVC)
 else ()
     target_compile_options(ny_qrcodegen PRIVATE -w)
 endif ()
+
+# Recursos Qt (tema .qss e ícones FM+ da janela/bandeja). O .cpp gerado pelo rcc entra
+# no ny_ui; como é biblioteca estática, o main() chama Q_INIT_RESOURCE(resources) para o
+# linker não descartar o registro dos recursos.
+qt6_add_resources(NY_UI_RESOURCE_SOURCES resources.qrc)
+target_sources(ny_ui PRIVATE ${NY_UI_RESOURCE_SOURCES})
 
 set_target_properties(ny_ui PROPERTIES
         AUTOMOC ON

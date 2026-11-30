@@ -14,7 +14,15 @@
 #include <QMenu>
 #include <QSessionManager>
 #include <QSettings>
+#include <QStyle>
 #include <QSystemTrayIcon>
+
+#if defined(Q_OS_WIN)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #include "AppIcons.hpp"
 #include "MonitorRuntime.hpp"
@@ -25,6 +33,34 @@
 #include "services/OverlayRuntimeController.hpp"
 
 namespace ny::ui::app {
+
+namespace {
+
+/// Build de console (Debug): a janela de console criada só para este processo fica na
+/// barra de tarefas e, se fechada, mata o app. Ela some junto com a janela principal
+/// quando o app vai para a bandeja e volta quando a janela é reaberta. Console de um
+/// terminal (compartilhado com o shell) não é tocado.
+void setOwnConsoleVisible(bool visible) {
+#if defined(Q_OS_WIN)
+    static bool hiddenByUs = false;
+    const HWND console = GetConsoleWindow();
+    DWORD processes[2]{};
+    if (console == nullptr || GetConsoleProcessList(processes, 2) != 1) {
+        return;
+    }
+    if (!visible && IsWindowVisible(console)) {
+        ShowWindow(console, SW_HIDE);
+        hiddenByUs = true;
+    } else if (visible && hiddenByUs) {
+        ShowWindow(console, SW_SHOWNOACTIVATE);
+        hiddenByUs = false;
+    }
+#else
+    Q_UNUSED(visible);
+#endif
+}
+
+} // namespace
 
 AppShell::AppShell(const LaunchOptions& options, QObject* parent)
     : QObject(parent)
@@ -98,7 +134,14 @@ void AppShell::setupTray() {
     QAction* quitAction = m_trayMenu->addAction(QStringLiteral("Sair"));
     connect(quitAction, &QAction::triggered, this, &AppShell::quit);
 
-    m_tray = new QSystemTrayIcon(QApplication::windowIcon(), this);
+    // Sem ícone o QSystemTrayIcon não aparece ("setVisible: No Icon set") e o X esconderia
+    // a janela sem ter onde reabrir. Se a logo FM+ faltar nos recursos, usa um ícone padrão.
+    QIcon trayIcon = QApplication::windowIcon();
+    if (trayIcon.isNull()) {
+        qWarning().noquote() << "[App] logo FM+ ausente nos recursos; usando ícone padrão na bandeja";
+        trayIcon = QApplication::style()->standardIcon(QStyle::SP_ComputerIcon);
+    }
+    m_tray = new QSystemTrayIcon(trayIcon, this);
     m_tray->setContextMenu(m_trayMenu.get());
     connect(m_tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
         if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) {
@@ -140,9 +183,11 @@ void AppShell::showMainWindow() {
         connect(m_window.get(), &ny::ui::qt::MainWindow::quitRequested, this, &AppShell::quit);
         connect(m_window.get(), &ny::ui::qt::MainWindow::mobileRequested, this, &AppShell::showMobilePairing);
         connect(m_window.get(), &ny::ui::qt::MainWindow::hiddenToTray, this, &AppShell::showCloseToTrayHintOnce);
+        connect(m_window.get(), &ny::ui::qt::MainWindow::hiddenToTray, this, []() { setOwnConsoleVisible(false); });
         m_window->setWindowIcon(QApplication::windowIcon());
         qInfo().noquote() << "[App] janela principal criada";
     }
+    setOwnConsoleVisible(true);
     m_window->showNormal();
     m_window->raise();
     m_window->activateWindow();
@@ -150,6 +195,9 @@ void AppShell::showMainWindow() {
 
 void AppShell::applyIcons() {
     const QIcon icon = AppIcons::appIcon(m_themeWatcher->current());
+    if (icon.isNull()) {
+        return;   // recursos ausentes: mantém os ícones atuais (a bandeja não pode ficar sem ícone)
+    }
     QApplication::setWindowIcon(icon);
     if (m_tray) {
         m_tray->setIcon(icon);
