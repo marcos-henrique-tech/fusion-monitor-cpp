@@ -29,6 +29,8 @@ target_include_directories(ny_fusion_monitor
 # O Debug mantém o console para ver os logs.
 if(WIN32)
     set_target_properties(ny_fusion_monitor PROPERTIES WIN32_EXECUTABLE $<NOT:$<CONFIG:Debug>>)
+    # Ícone do .exe (Explorer/atalhos/janelas) + informações de versão.
+    target_sources(ny_fusion_monitor PRIVATE ny_fusion_monitor.rc)
 endif()
 
 # ============================================================
