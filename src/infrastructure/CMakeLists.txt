@@ -438,12 +438,15 @@ if(APPLE)
     enable_language(OBJCXX)
     set_source_files_properties(
             mac/frame/MacFrameMetricsBackend.mm
+            mac/app/MacAppClassification.mm
         PROPERTIES
             COMPILE_FLAGS "-fobjc-arc")
 
     target_sources(ny_infrastructure PRIVATE
             mac/frame/MacFrameMetricsBackend.hpp
             mac/frame/MacFrameMetricsBackend.mm
+            mac/app/MacAppClassification.hpp
+            mac/app/MacAppClassification.mm
     )
 
     target_link_libraries(ny_infrastructure

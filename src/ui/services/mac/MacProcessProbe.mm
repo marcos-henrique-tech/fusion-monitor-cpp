@@ -156,4 +156,45 @@ QVector<MacProcessInfo> listProcesses(const qint64 excludePid) {
     return out;
 }
 
+
+QVector<MacProcessInfo> listGuiApplications(const qint64 excludePid) {
+    QVector<MacProcessInfo> out;
+    @autoreleasepool {
+        NSArray<NSRunningApplication*>* apps = [[NSWorkspace sharedWorkspace] runningApplications];
+        out.reserve(static_cast<int>(apps.count));
+        char pathBuf[PROC_PIDPATHINFO_MAXSIZE];
+        for (NSRunningApplication* app in apps) {
+            const pid_t pid = app.processIdentifier;
+            if (pid <= 0 || static_cast<qint64>(pid) == excludePid) {
+                continue;
+            }
+            if (app.activationPolicy == NSApplicationActivationPolicyProhibited) {
+                continue;
+            }
+            MacProcessInfo info;
+            info.processId = static_cast<qint64>(pid);
+            info.bundleId = nsToQ(app.bundleIdentifier);
+            info.processName = nsToQ(app.localizedName);
+            if (app.executableURL) {
+                info.executablePath = nsToQ(app.executableURL.path);
+                if (info.processName.isEmpty()) {
+                    const int slash = info.executablePath.lastIndexOf(QLatin1Char('/'));
+                    info.processName = slash >= 0 ? info.executablePath.mid(slash + 1) : info.executablePath;
+                }
+            } else {
+                pathBuf[0] = '\0';
+                if (proc_pidpath(pid, pathBuf, sizeof(pathBuf)) > 0) {
+                    info.executablePath = QString::fromUtf8(pathBuf);
+                }
+            }
+            struct proc_taskinfo ti {};
+            if (proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &ti, sizeof(ti)) == sizeof(ti)) {
+                info.rssKb = static_cast<qint64>(ti.pti_resident_size / 1024);
+            }
+            out.push_back(std::move(info));
+        }
+    }
+    return out;
+}
+
 } // namespace ny::ui::services::mac

@@ -26,10 +26,13 @@ struct MacProcessInfo final {
     qint64 processId{0};
     QString processName;
     QString executablePath;
+    QString bundleId;
     qint64 rssKb{0};
 };
 
 [[nodiscard]] std::optional<MacFrontmostApp> frontmostApplication();
 [[nodiscard]] QVector<MacProcessInfo> listProcesses(qint64 excludePid = 0);
+/// Só apps com política Regular/Accessory (não daemons). Inclui bundle id.
+[[nodiscard]] QVector<MacProcessInfo> listGuiApplications(qint64 excludePid = 0);
 
 } // namespace ny::ui::services::mac

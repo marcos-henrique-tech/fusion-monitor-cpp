@@ -9,6 +9,7 @@
 #import <CoreMedia/CoreMedia.h>
 
 #include "common/frame/FrameTargetPolicy.hpp"
+#include "mac/app/MacAppClassification.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -149,12 +150,19 @@ MacFrameMetricsBackend::~MacFrameMetricsBackend() {
     }
 }
 
-bool MacFrameMetricsBackend::isDenied(const std::string& imageName, const std::string& bundleId) const {
+bool MacFrameMetricsBackend::isDenied(const std::string& imageName, const std::string& bundleId,
+                                      const std::string& executablePath) const {
     if (ourProcess(imageName, bundleId)) return true;
     if (matchesAnyProcessPattern(m_policy.denylist, imageName)) return true;
     if (matchesAnyProcessPattern(macDenylist(), imageName)) return true;
     if (!bundleId.empty() && matchesAnyProcessPattern(m_policy.denylist, bundleId)) return true;
-    return false;
+    ny::infra::mac::app::AppIdentity id;
+    id.bundleId = bundleId;
+    id.processName = imageName;
+    id.executablePath = executablePath;
+    // Categoria não-jogo não entra aqui: a allowlist (Blender etc.) precisa
+    // continuar elegível mesmo com LSApplicationCategoryType de criação.
+    return ny::infra::mac::app::isDeniedNonGame(id);
 }
 
 bool MacFrameMetricsBackend::isAllowed(const std::string& imageName, const std::string& bundleId) const {
@@ -259,12 +267,15 @@ std::optional<FrameMetricsSample> MacFrameMetricsBackend::sample() {
         const std::string frontName = front ? nsToStd(front.localizedName) : std::string{};
         const std::string frontExe = front && front.executableURL
             ? nsToStd(front.executableURL.lastPathComponent) : frontName;
+        const std::string frontPath = front && front.executableURL
+            ? nsToStd(front.executableURL.path) : std::string{};
         const std::string frontBundle = front ? nsToStd(front.bundleIdentifier) : std::string{};
         const std::string matchName = !frontExe.empty() ? frontExe : frontName;
 
         bool eligible = false;
         std::string reason;
-        const bool denied = isDenied(matchName, frontBundle) || isDenied(frontName, frontBundle);
+        const bool denied = isDenied(matchName, frontBundle, frontPath)
+            || isDenied(frontName, frontBundle, frontPath);
         const bool allowed = isAllowed(matchName, frontBundle) || isAllowed(frontName, frontBundle);
 
         bool fullscreen = false;
@@ -296,18 +307,29 @@ std::optional<FrameMetricsSample> MacFrameMetricsBackend::sample() {
             }
         }
 
+        ny::infra::mac::app::AppIdentity frontId;
+        frontId.bundleId = frontBundle;
+        frontId.processName = matchName;
+        frontId.executablePath = frontPath;
+        ny::infra::mac::app::resolveBundleMetadata(frontId);
+        const bool gameCategory = ny::infra::mac::app::isGameCategory(frontId.category);
+        const bool gamePath = ny::infra::mac::app::isGameInstallPath(frontPath);
+
+        (void)fullscreen;
         if (denied) {
             eligible = false;
         } else if (allowed) {
             eligible = true;
             reason = "lista de permitidos";
+        } else if (gameCategory || gamePath) {
+            eligible = true;
+            reason = gameCategory ? "categoria de jogo" : "pasta de jogos";
         } else if (requested > 0 && static_cast<pid_t>(requested) == frontPid && !denied) {
             eligible = true;
             reason = "alvo explícito em primeiro plano";
-        } else if (fullscreen) {
-            eligible = true;
-            reason = "tela cheia";
         } else {
+            // Tela cheia sozinha não basta: IDEs e utilitários maximizados
+            // casavam com a heurística antiga e viravam alvo de FPS.
             eligible = false;
         }
 

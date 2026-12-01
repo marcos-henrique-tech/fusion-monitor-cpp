@@ -40,7 +40,8 @@ public:
 
 private:
     void refreshTargetLocked();
-    bool isDenied(const std::string& imageName, const std::string& bundleId) const;
+    bool isDenied(const std::string& imageName, const std::string& bundleId,
+                  const std::string& executablePath = {}) const;
     bool isAllowed(const std::string& imageName, const std::string& bundleId) const;
 
     mutable std::mutex m_mu;
