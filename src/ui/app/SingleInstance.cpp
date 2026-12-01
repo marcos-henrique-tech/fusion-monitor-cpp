@@ -14,6 +14,10 @@
 #include <QLockFile>
 #include <QThread>
 
+#ifdef Q_OS_WIN
+#  include <qt_windows.h>
+#endif
+
 namespace ny::ui::app {
 
 SingleInstance::SingleInstance(QObject* parent)
@@ -52,6 +56,12 @@ bool SingleInstance::tryBecomePrimary() {
         m_lock.reset();
         return false;
     }
+
+#ifdef Q_OS_WIN
+    // Mutex de sessão para o instalador Inno (AppMutex=Nyfari.NyFusionMonitor)
+    // detectar a instância em execução. O SO libera o handle no término do processo.
+    CreateMutexW(nullptr, TRUE, L"Nyfari.NyFusionMonitor");
+#endif
 
     m_server = new QLocalServer(this);
     m_server->setSocketOptions(QLocalServer::UserAccessOption);

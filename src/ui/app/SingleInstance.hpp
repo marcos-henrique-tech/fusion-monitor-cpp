@@ -10,6 +10,7 @@
  * - Canal: QLocalServer (named pipe no Windows, socket local no Linux), acessível só
  *   pelo próprio usuário. Uma segunda execução envia "show", "background" ou "quit" e
  *   encerra sem abrir outra sessão ETW.
+ * - Windows: mutex de sessão "Nyfari.NyFusionMonitor" (Inno Setup AppMutex).
  */
 #ifndef NY_FUSION_MONITOR_SINGLE_INSTANCE_HPP
 #define NY_FUSION_MONITOR_SINGLE_INSTANCE_HPP

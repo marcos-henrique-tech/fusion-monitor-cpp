@@ -128,3 +128,8 @@ Desktop.ini
 /bin/Release/ny_fusion_monitor
 /.vs
 /CMakeUserPresets.json
+
+# ============================================
+# Empacotamento Windows (saída; os scripts ficam em packaging/windows/)
+# ============================================
+/dist/
