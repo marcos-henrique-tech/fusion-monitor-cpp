@@ -32,6 +32,7 @@ namespace ny::ui::viewmodels {
         });
 
         m_refreshTimer.setInterval(1000);
+        m_refreshTimer.setTimerType(Qt::CoarseTimer);
         m_refreshTimer.start();
 
         m_memoryData.usage = QStringLiteral("Indisponivel");

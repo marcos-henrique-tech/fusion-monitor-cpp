@@ -18,13 +18,42 @@ CircularGauge::CircularGauge(QWidget* parent)
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 }
 
-void CircularGauge::setGaugeColor(const QColor& c)     { m_color = c; update(); }
-void CircularGauge::setPercent(float p)                  { m_percent = std::clamp(p, 0.0f, 100.0f); update(); }
-void CircularGauge::setPrimaryTitle(const QString& t)    { m_primaryTitle = t;   update(); }
-void CircularGauge::setPrimaryValue(const QString& v)    { m_primaryValue = v;   update(); }
-void CircularGauge::setSecondaryTitle(const QString& t)  { m_secondaryTitle = t; update(); }
-void CircularGauge::setSecondaryValue(const QString& v)  { m_secondaryValue = v; update(); }
-void CircularGauge::setSecondaryUnit(const QString& u)   { m_secondaryUnit = u;  update(); }
+void CircularGauge::setGaugeColor(const QColor& c) {
+    if (m_color == c) return;
+    m_color = c;
+    update();
+}
+void CircularGauge::setPercent(float p) {
+    p = std::clamp(p, 0.0f, 100.0f);
+    if (qFuzzyCompare(m_percent, p)) return;
+    m_percent = p;
+    update();
+}
+void CircularGauge::setPrimaryTitle(const QString& t) {
+    if (m_primaryTitle == t) return;
+    m_primaryTitle = t;
+    update();
+}
+void CircularGauge::setPrimaryValue(const QString& v) {
+    if (m_primaryValue == v) return;
+    m_primaryValue = v;
+    update();
+}
+void CircularGauge::setSecondaryTitle(const QString& t) {
+    if (m_secondaryTitle == t) return;
+    m_secondaryTitle = t;
+    update();
+}
+void CircularGauge::setSecondaryValue(const QString& v) {
+    if (m_secondaryValue == v) return;
+    m_secondaryValue = v;
+    update();
+}
+void CircularGauge::setSecondaryUnit(const QString& u) {
+    if (m_secondaryUnit == u) return;
+    m_secondaryUnit = u;
+    update();
+}
 
 QSize CircularGauge::sizeHint() const        { return { 240, 240 }; }
 QSize CircularGauge::minimumSizeHint() const { return { 150, 150 }; }
