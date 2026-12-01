@@ -80,7 +80,7 @@ primeiro plano) e, a cada amostra, publica um **snapshot** JSON. O app mobile:
 |---|---|
 | Alcance | **Somente rede local.** Pares aceitos: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16` (link-local), `127.0.0.0/8`, `::1`, `fe80::/10`, `fc00::/7` (inclui IPv4 mapeado em IPv6). Qualquer outro endereço tem o TCP fechado antes do handshake. |
 | Exposição | Sem UPnP, sem NAT-PMP, sem port forwarding, sem relay/nuvem. O desktop **não cria regras de firewall** sozinho ([§15.4](#154-firewall-do-windows)). |
-| Autenticação | Toda conexão começa **não autenticada**. Só `hello`, `ping`, `pair` e `auth` são aceitos antes da autenticação; qualquer outra mensagem fecha a conexão (`NOT_AUTHENTICATED`, close `4401`). Sem autenticar em **10 s** → close `4408`. |
+| Autenticação | Toda conexão começa **não autenticada**. Só `hello`, `ping`, `pong`, `pair` e `auth` são aceitos antes da autenticação; qualquer outra mensagem fecha a conexão (`NOT_AUTHENTICATED`, close `4401`). Sem autenticar em **10 s** → close `4408`. |
 | Pareamento | Só funciona enquanto a **janela de pareamento** estiver aberta no desktop (tela "Conectar celular" visível, ou `--pair`). Dura **5 min**, é de **uso único** (fecha no primeiro pareamento bem-sucedido) e fecha após **5 tentativas erradas** no total. Cada conexão pode errar no máximo **3** vezes. |
 | Segredos de pareamento | PIN de 6 dígitos e código de 128 bits (base64url, 22 caracteres), gerados com RNG do sistema a cada abertura da janela. |
 | Token do dispositivo | 256 bits aleatórios (base64url, 43 caracteres), entregue **uma única vez** em `authOk` do pareamento. O desktop guarda **apenas o SHA-256** (comparação em tempo constante). |
@@ -156,9 +156,10 @@ ws://<host>:<port>/nyfm
   mascarados (todas as bibliotecas fazem isso).
 - O servidor envia um **`ping` JSON** da aplicação a cada 15 s (e responde `pong` ao
   `ping` do cliente). Não envia frames de controle RFC 6455 (opcode 0x9): alguns
-  clientes antigos (Android 4.x) encerram a ligação ao recebê-los. Sem nenhum tráfego
-  do cliente por 45 s a conexão é derrubada; o envio de snapshots também conta como
-  atividade do lado do servidor.
+  clientes antigos (Android 4.x) encerram a ligação ao recebê-los. O cliente deve
+  responder com `pong` (ou enviar outro tráfego) em menos de 45 s. Sem nenhum tráfego
+  **recebido** do cliente por 45 s a conexão é derrubada; envio do servidor
+  (snapshots, `ping` JSON, etc.) **não** renova esse prazo.
 - Cliente lento: se mais de 512 KiB estiverem pendentes de envio para um cliente, os
   snapshots novos são **descartados** para ele (o `seq` pula) até ele voltar a ler.
 
@@ -255,6 +256,9 @@ Regras gerais:
 | S→C | `intervalChanged` | intervalo efetivo mudou por outro motivo | — |
 | C→S | `getSnapshot` | pedir o snapshot atual | `snapshot` com `id` |
 | C→S | `ping` | medir latência / keep-alive de aplicação | `pong` |
+| S→C | `ping` | keep-alive da aplicação a cada 15 s | `pong` (o cliente deve responder) |
+| S→C | `pong` | resposta ao `ping` do cliente | — |
+| C→S | `pong` | resposta ao `ping` do servidor | nenhuma |
 | C→S | `unpair` | o app quer ser esquecido | `unpaired` + close `1000` |
 | S→C | `error` | erro | — (se `fatal`, a conexão fecha em seguida) |
 | S→C | `bye` | desktop parando o servidor | close `1001` em seguida |
@@ -414,8 +418,21 @@ uma coleta nova). Útil ao voltar do background.
 
 `t` é livre (ecoado): use o relógio do app para medir RTT. `serverTs` é o relógio do
 desktop (ms Unix UTC), útil para estimar a diferença de relógio e a idade de `data.ts`.
-Aceito antes da autenticação. Além disso o servidor faz ping de **controle** WebSocket a
-cada 15 s (transparente para o app).
+`ping` e `pong` são aceitos antes da autenticação.
+
+O servidor envia um `ping` JSON da aplicação a cada 15 s para todos os clientes
+conectados. **Não** envia frames de controle RFC 6455 (opcode 0x9): alguns clientes
+antigos (Android 4.x / HP 7.1) encerram a ligação ao recebê-los. Se o cliente enviar
+um `ping`, o servidor responde `pong` (ecoando `id` e `t` quando presentes, com
+`serverTs`).
+
+O cliente **deve** responder ao `ping` do servidor com um `pong` JSON (pode ecoar `id`
+e `t`) ou enviar outro tráfego de aplicação (`ping` próprio, `setInterval`, `auth`,
+etc.) em menos de 45 s. O timeout de ociosidade de 45 s considera **apenas o tráfego
+recebido** do cliente: frames de texto ou binário, close, e pong (JSON ou o pong RFC
+6455 opcode 0xA, caso o cliente mesmo envie um ping 0x9). O envio do servidor
+(snapshots, `ping` JSON, outros textos) **não** renova esse prazo. Sem nenhum tráfego
+de entrada por 45 s, a conexão é derrubada.
 
 ### 7.13 `unpair` (cliente → servidor)
 
@@ -989,5 +1006,6 @@ cliente `System.Net.WebSockets.ClientWebSocket` em PowerShell:
 
 | Versão | Data | Mudanças |
 |---|---|---|
+| protocol **1** / schema **1** / QR `v` **1** | 01/12/2026 | Keepalive: `ping` JSON a cada 15 s, sem ping RFC 0x9 do servidor. Timeout de ociosidade de 45 s baseado só no tráfego recebido do cliente (`pong` ao ping do servidor, ou outro tráfego). `pong` do cliente é aceito antes da autenticação. |
 | protocol **1** / schema **1** / QR `v` **1** | 01/12/2026 | macOS: anúncio mDNS via `DNSServiceRegister` (`dns_sd.h`). FPS no macOS continua indisponível sem injeção (snapshot `frame.active=false`, `fps` nulo). |
 | protocol **1** / schema **1** / QR `v` **1** | 30/11/2026 | Versão inicial: WebSocket `/nyfm`, descoberta `_nyfusion._tcp`, pareamento por PIN/código do QR, token de dispositivo (SHA-256 no desktop, 90 dias sem uso), mensagens `hello`/`pair`/`auth`/`authOk`/`snapshot`/`setInterval`/`intervalAck`/`intervalChanged`/`getSnapshot`/`ping`/`pong`/`unpair`/`unpaired`/`error`/`bye`, intervalos 500/750/1000/1500/2000 ms. App desktop 0.2.0. |

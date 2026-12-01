@@ -541,6 +541,7 @@ void MobileServer::onTextMessage(const quint64 id, const QByteArray& utf8) {
 
     if (type == QLatin1String("hello"))       { handleHello(id, c, msg); return; }
     if (type == QLatin1String("ping"))        { handlePing(id, msg); return; }
+    if (type == QLatin1String("pong"))        { return; }   // resposta ao ping JSON do servidor; lastSeen já no WebSocket
     if (type == QLatin1String("pair"))        { handlePair(id, c, msg); return; }
     if (type == QLatin1String("auth"))        { handleAuth(id, c, msg); return; }
 

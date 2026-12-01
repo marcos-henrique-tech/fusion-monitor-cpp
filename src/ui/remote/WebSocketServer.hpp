@@ -39,7 +39,7 @@ public:
         int    maxHeaderBytes{8 * 1024};
         int    handshakeTimeoutMs{5000};
         int    pingIntervalMs{15000};          ///< intervalo do timer de liveness (sem ping RFC proativo)
-        int    idleTimeoutMs{45000};           ///< sem nenhum tráfego do cliente → derruba
+        int    idleTimeoutMs{45000};           ///< sem tráfego de ENTRADA do cliente → derruba (sendText não renova)
         qint64 maxPendingWriteBytes{512 * 1024}; ///< cliente lento: descarta mensagens novas
     };
 
