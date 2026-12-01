@@ -1,6 +1,6 @@
 <RCC>
     <qresource prefix="/styles">
-        <file>qt/theme.qss</file>
+        <file alias="theme.qss">qt/theme.qss</file>
     </qresource>
     <qresource prefix="/icons">
         <file alias="fm-glyph-16.png">resources/icons/fm-glyph-16.png</file>

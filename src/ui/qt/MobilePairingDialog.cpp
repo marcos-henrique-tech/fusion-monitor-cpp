@@ -59,7 +59,7 @@ MobilePairingDialog::MobilePairingDialog(ny::ui::remote::MobileServer& server, Q
     m_qr = new QLabel(pairBox);
     m_qr->setFixedSize(kQrPixels, kQrPixels);
     m_qr->setAlignment(Qt::AlignCenter);
-    m_qr->setStyleSheet(QStringLiteral("background:#ffffff; color:#333333; border-radius:6px;"));
+    m_qr->setStyleSheet(QStringLiteral("background:#ffffff; color:#333333; border-radius:8px;"));
     pairLayout->addWidget(m_qr);
     auto* pinColumn = new QVBoxLayout();
     auto* howTo = new QLabel(QStringLiteral("No app: escaneie o QR code ou digite o PIN abaixo."), pairBox);
@@ -73,6 +73,7 @@ MobilePairingDialog::MobilePairingDialog(ny::ui::remote::MobileServer& server, Q
     m_pin->setFont(pinFont);
     m_expiry = new QLabel(pairBox);
     m_newCode = new QPushButton(QStringLiteral("Gerar novo código"), pairBox);
+    m_newCode->setObjectName(QStringLiteral("overlayPrimaryBtn"));
     pinColumn->addWidget(howTo);
     pinColumn->addSpacing(8);
     pinColumn->addWidget(m_pin);
@@ -111,6 +112,7 @@ MobilePairingDialog::MobilePairingDialog(ny::ui::remote::MobileServer& server, Q
     firewall->setFont(small);
 
     auto* close = new QPushButton(QStringLiteral("Fechar"), this);
+    close->setObjectName(QStringLiteral("overlaySecondaryBtn"));
     connect(close, &QPushButton::clicked, this, &QDialog::close);
     auto* bottom = new QHBoxLayout();
     bottom->addWidget(firewall, 1);

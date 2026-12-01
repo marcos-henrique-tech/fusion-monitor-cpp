@@ -121,6 +121,8 @@ void AppShell::applyTheme() {
     QFile file(QStringLiteral(":/styles/theme.qss"));
     if (file.open(QFile::ReadOnly | QFile::Text)) {
         qApp->setStyleSheet(QString::fromUtf8(file.readAll()));
+    } else {
+        qWarning().noquote() << "[App] não foi possível carregar o tema :/styles/theme.qss";
     }
 }
 
