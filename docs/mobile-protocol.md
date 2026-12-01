@@ -939,8 +939,8 @@ INI em vez do registro — testes), `NY_MOBILE_MDNS_TEST=1` (anuncia no mDNS mes
 | Pareamento, tokens, QR (`PairingManager`, `PairingQr`, qrcodegen) | ✅ | ✅ | ✅ |
 | Intervalo configurável (`MonitorRuntime::setSampleIntervalMs`) | ✅ | ✅ | ✅ |
 | Anúncio mDNS (`ServiceAdvertiser`) | ✅ `DnsServiceRegister` (dnsapi, Windows 10 1809+) | ❌ stub — planejado via Avahi (D-Bus) | ✅ `DNSServiceRegister` (`dns_sd.h` / Bonjour) |
-| Fonte de FPS/frametime (`frame.source`) | PresentMon/ETW | LD_PRELOAD hook / XCB Present | ❌ sem injeção; a UI/snapshot mostra n/d |
-| Sensores CPU (temp/potência) | PawnIO opcional | hwmon + RAPL | uso/freq via sysctl/mach; fãs via Super I/O (IORegistry); temp/potência do pacote não expostas em userspace neste stack |
+| Fonte de FPS/frametime (`frame.source`) | PresentMon/ETW | LD_PRELOAD hook / XCB Present | ScreenCaptureKit (janela em primeiro plano; requer Gravação da Tela; limitado ao refresh do compositor) |
+| Sensores CPU (temp/potência) | PawnIO opcional | hwmon + RAPL | SMC userspace (VirtualSMC/SMCProcessor, struct 80 bytes): temp, consumo, fãs; frequência efetiva estimada por laço de instruções |
 | Sensores GPU | ADL / Performance counters | DRM/sysfs | ✅ IOAccelerator `PerformanceStatistics` (AMD neste hardware) |
 
 Sem mDNS no Linux, o app usa QR ou IP manual; o protocolo é idêntico.

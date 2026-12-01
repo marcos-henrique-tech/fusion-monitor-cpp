@@ -240,6 +240,20 @@ GpuPanel::GpuPanel(QWidget* parent)
     rootLayout->addWidget(sep);
 
     // ── Tuning sliders ────────────────────────────────────────────────────
+#if defined(Q_OS_MACOS)
+    // Não há API pública no macOS para alterar clock, tensão ou power limit da
+    // GPU (IOAccelerator é só leitura; a tabela PowerPlay só entra por EFI).
+    auto* tuningNote = new QLabel(
+        QStringLiteral("APPLY indisponível no macOS: não existe API userspace para "
+                       "mudar clock, memória, tensão ou power limit da GPU. "
+                       "No Hackintosh, um ajuste permanente (com backup da EFI) seria via "
+                       "device-properties no OpenCore (PP_PhmSoftPowerPlayTable), "
+                       "fora deste app e sem kext extra."));
+    tuningNote->setWordWrap(true);
+    tuningNote->setObjectName("metricTitle");
+    tuningNote->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    rootLayout->addWidget(tuningNote, 3);
+#else
     auto* tuningWidget = new QWidget;
     auto* tuningLayout = new QVBoxLayout(tuningWidget);
     tuningLayout->setContentsMargins(0, 2, 0, 2);
@@ -276,6 +290,7 @@ GpuPanel::GpuPanel(QWidget* parent)
     tuningLayout->addWidget(btnRow);
 
     rootLayout->addWidget(tuningWidget, 3);
+#endif
 }
 
 // ── updateData ────────────────────────────────────────────────────────────────

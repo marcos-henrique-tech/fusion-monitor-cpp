@@ -435,10 +435,25 @@ if(APPLE)
             mac/smc/MacSmcClient.hpp
     )
 
+    enable_language(OBJCXX)
+    set_source_files_properties(
+            mac/frame/MacFrameMetricsBackend.mm
+        PROPERTIES
+            COMPILE_FLAGS "-fobjc-arc")
+
+    target_sources(ny_infrastructure PRIVATE
+            mac/frame/MacFrameMetricsBackend.hpp
+            mac/frame/MacFrameMetricsBackend.mm
+    )
+
     target_link_libraries(ny_infrastructure
         PUBLIC
             "-framework IOKit"
             "-framework CoreFoundation"
+            "-framework CoreGraphics"
+            "-framework CoreMedia"
+            "-framework AppKit"
+            "-framework ScreenCaptureKit"
     )
 
 endif()

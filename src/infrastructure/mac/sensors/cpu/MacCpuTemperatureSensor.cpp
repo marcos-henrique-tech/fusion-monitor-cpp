@@ -81,7 +81,8 @@ namespace {
                 // Evita duplicar se o SMC IOConnect já trouxe a mesma fan.
                 bool exists = false;
                 for (const auto& f : fans) {
-                    if (f.rpm == rpm && f.name.find(labels[i]) != std::string::npos) { exists = true; break; }
+                    const auto lo = (f.rpm > 80) ? (f.rpm - 80) : 0u;
+                    if (f.rpm == rpm || (rpm >= lo && rpm <= f.rpm + 80)) { exists = true; break; }
                 }
                 if (exists) continue;
                 ny::domain::hardware::FanReading fan;
@@ -154,7 +155,7 @@ namespace {
         }
 
         // Consumo do pacote (quando o VirtualSMC/SMCProcessor expõe).
-        for (const char* key : {"PSTR", "PCPC", "PC0C", "PC0R", "PCPT"}) {
+        for (const char* key : {"PCPT", "PCPR", "PCTR", "PCEC", "PC3C", "PSTR", "PCPC", "PC0C", "PC0R"}) {
             const auto v = m_smc->readNumber(key);
             if (v && std::isfinite(*v) && *v > 0.5 && *v < 500.0) {
                 m_packagePower = *v;

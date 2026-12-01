@@ -36,7 +36,6 @@ namespace {
         return std::string(s);
     }
 
-#pragma pack(push, 1)
     struct SmcKeyDataVers {
         char major{};
         char minor{};
@@ -56,6 +55,9 @@ namespace {
         uint32_t dataType{};
         char dataAttributes{};
     };
+    // Alinhamento natural (NÃO packed): no x86_64 isto dá exactamente 80 bytes,
+    // o tamanho que o AppleSMCClient / VirtualSMC exige. pack(1) dava 74 e o
+    // seletor 2 respondia kIOReturnBadArgument (0xe00002c2).
     struct SmcKeyData {
         uint32_t key{};
         SmcKeyDataVers vers{};
@@ -67,7 +69,7 @@ namespace {
         uint32_t data32{};
         unsigned char bytes[32]{};
     };
-#pragma pack(pop)
+    static_assert(sizeof(SmcKeyData) == 80, "SMCKeyData_t deve ter 80 bytes (alinhamento natural)");
 
     bool callSmc(io_connect_t conn, SmcKeyData& inOut) {
         SmcKeyData out{};

@@ -34,6 +34,8 @@
     <true/>
     <key>NSSupportsAutomaticGraphicsSwitching</key>
     <true/>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>O NyFusion Monitor conta os quadros da janela em primeiro plano para exibir o FPS, sem injetar código no jogo. A captura não é gravada em disco.</string>
     <key>LSArchitecturePriority</key>
     <array>
         <string>x86_64</string>

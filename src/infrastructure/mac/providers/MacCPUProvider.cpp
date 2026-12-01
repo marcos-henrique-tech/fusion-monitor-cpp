@@ -5,6 +5,7 @@
  */
 
 #include "MacCPUProvider.hpp"
+#include "mac/sensors/cpu/MacCpuFrequencySensor.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -46,6 +47,12 @@ namespace ny::infra::mac {
         }
         info.fans = m_temperatureSensor->fans();
         info.sensorSource = m_temperatureSensor->source();
+        if (const auto* freq = dynamic_cast<ny::infra::mac::sensor::MacCpuFrequencySensor*>(m_frequencySensor.get())) {
+            if (!freq->source().empty()) {
+                if (!info.sensorSource.empty()) info.sensorSource += "; ";
+                info.sensorSource += "freq: " + freq->source();
+            }
+        }
 
         const auto frequencies = m_frequencySensor->readPerThreadFrequencyMHz();
         const auto usage = m_usageSensor->readPerThreadUsagePercent();

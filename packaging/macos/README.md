@@ -76,16 +76,22 @@ apagados com `--remove-data`.
 
 ## Limitações conhecidas neste Alpha (Hackintosh Intel / Tahoe)
 
-- **Frequência da CPU**: o userspace expõe só o valor nominal (`hw.cpufrequency`,
-  2,2 GHz neste Xeon). O turbo ao vivo não aparece em sysctl.
-- **Temperatura e potência do pacote da CPU**: o AppleSMC/VirtualSMC abre, mas
-  as leituras IOConnect de chaves (TC0P etc.) retornam erro neste sistema;
-  não há CPUTIN/PECI no dicionário Super I/O. A UI mostra n/d.
-- **Fãs da CPU/chassis**: lidos do `SMCSuperIO` (IORegistry), sem root.
+- **Frequência da CPU**: `hw.cpufrequency` é só o nominal. A frequência
+  exibida é uma estimativa por laço curto de instruções (rotulada na origem),
+  limitada aos rácios XCPM (neste Xeon, 800–3100 MHz). Não é o rácio instantâneo
+  do kernel (isso exigiria IOReport privilegiado / MSR).
+- **Temperatura e consumo da CPU**: lidos do AppleSMC/VirtualSMC em userspace
+  (struct SMC de 80 bytes, seletores READ_KEYINFO=9 e READ_BYTES=5). Requer o
+  plugin `SMCProcessor.kext` (já presente neste sistema).
+- **Fãs da CPU/chassis**: chaves `F*Ac` do SMC e, em fallback, `SMCSuperIO`.
 - **GPU AMD**: uso, relógio, temperatura, potência, fã e VRAM via
-  `IOAccelerator` / `PerformanceStatistics`.
-- **FPS**: não há PresentMon/ETW nem injeção de hook no macOS; o snapshot e a
-  UI mostram n/d (`frame.active=false`).
+  `IOAccelerator` / `PerformanceStatistics`. **APPLY** (clock/tensão/power
+  limit) não existe em API pública no macOS; a UI explica isso. Ajuste
+  permanente no Hackintosh seria via `device-properties` no OpenCore
+  (`PP_PhmSoftPowerPlayTable`), com backup da EFI — o app não altera a EFI.
+- **FPS**: ScreenCaptureKit conta quadros da janela em primeiro plano (jogos/
+  apps 3D, com lista de bloqueio). Exige permissão de Gravação da Tela.
+  Limitado ao refresh do compositor; não injeta código e não identifica D3D/VK.
 - **mDNS**: anunciado via Bonjour (`_nyfusion._tcp`). Alternativa: QR ou IP.
 
 ## Licença
