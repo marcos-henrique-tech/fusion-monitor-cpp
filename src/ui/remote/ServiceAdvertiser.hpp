@@ -8,8 +8,9 @@
  * - Windows (10 1809+): API nativa DnsServiceRegister/DnsServiceDeRegister (dnsapi),
  *   respondida pelo próprio serviço de DNS do Windows — sem biblioteca extra e sem
  *   socket multicast nosso.
- * - Linux/macOS: ainda não implementado (planejado: Avahi via D-Bus / dns_sd.h da
- *   Apple). start() retorna false e o app segue com QR/IP manual.
+ * - macOS: dns_sd.h (Bonjour / DNSServiceRegister), já presente no sistema.
+ * - Linux: ainda não implementado (planejado: Avahi via D-Bus). start() retorna
+ *   false e o app segue com QR/IP manual.
  */
 #ifndef NY_FUSION_MONITOR_SERVICE_ADVERTISER_HPP
 #define NY_FUSION_MONITOR_SERVICE_ADVERTISER_HPP

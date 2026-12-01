@@ -34,10 +34,8 @@ O projeto segue rigorosamente:
 
 ## 🚀 Instalação
 
-🚧 Em desenvolvimento
-
-Ainda não há pacotes de instalação ou builds distribuídos.  
-Esta seção será preenchida conforme o projeto evoluir.
+- **Windows 10/11 64 bits:** veja `packaging/windows/README.md` (Inno Setup).
+- **macOS Intel (x86_64):** veja `packaging/macos/README.md` (`.dmg` com `NyFusion Monitor.app`).
 
 ## 🧭 Status do Projeto
 

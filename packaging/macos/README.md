@@ -1,0 +1,94 @@
+# Instalador macOS (Intel) — NyFusion Monitor
+
+Gera um disco `.dmg` com `NyFusion Monitor.app` para macOS 12+ em **Intel (x86_64)**.
+Não há build Apple Silicon neste pacote.
+
+## Um comando
+
+Na raiz do repositório, com o Qt 6 oficial já instalado:
+
+```bash
+bash packaging/macos/build-dmg.sh
+```
+
+O `.dmg` fica em `out/installer/NyFusionMonitor-<versão>-alpha-macos-intel.dmg`
+(pasta ignorada pelo git; não commitar binários). A versão é lida de
+`project(... VERSION ...)` e `NY_VERSION_PRERELEASE` no `CMakeLists.txt` da raiz
+(hoje **0.12.0 Alpha**).
+
+Pré-requisitos para *gerar* o pacote (não são necessários na máquina de destino):
+
+- Xcode Command Line Tools (`clang++`, `sips`, `iconutil`, `hdiutil`, `codesign`)
+- Qt 6 em `~/Qt/6.x/macos` (ou `CMAKE_PREFIX_PATH` / `Qt6_DIR`)
+- CMake (o do CLion ou o do Homebrew)
+
+O script configura um build Release em `cmake-build-release` (preset `macos-release`)
+e empacota com `macdeployqt`. A assinatura é **ad hoc** (`codesign --sign -`):
+o Gatekeeper pode pedir “Abrir mesmo assim” na primeira execução em outra máquina.
+Não usamos certificado de desenvolvedor Apple neste Alpha.
+
+## O que vai no pacote
+
+- `NyFusion Monitor.app` (Release, Intel x86_64), com frameworks e plugins Qt
+- Ícone `.icns` gerado a partir dos PNGs do repositório
+- `Info.plist` com versão **0.12.0 Alpha** (`CFBundleShortVersionString` 0.12.0)
+- Licença GPL-3 (`LICENSE`) e `THIRD_PARTY.md`
+- `uninstall.sh` e o modelo opcional de LaunchAgent
+
+Não vai no pacote: kexts, drivers, nem desabilitação de SIP. O app roda em userspace.
+
+## Instalação
+
+1. Abra o `.dmg`.
+2. Arraste **NyFusion Monitor** para a pasta **Aplicativos**.
+3. Abra o app em Aplicativos (se o Gatekeeper avisar, use “Abrir mesmo assim”
+   em Ajustes do Sistema → Privacidade e segurança).
+
+O servidor do app mobile escuta em `0.0.0.0:47800` (até 47809). Este script
+**não altera o firewall** nem as preferências de rede. Se o celular não
+conectar, autorize o app no firewall do macOS você mesmo.
+
+## Início no login (opcional)
+
+Para subir o app em segundo plano no login deste usuário (sem sudo):
+
+```bash
+cp "/Applications/NyFusion Monitor.app/Contents/Resources/com.nyfari.NyFusionMonitor.plist" \
+   ~/Library/LaunchAgents/
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.nyfari.NyFusionMonitor.plist
+```
+
+Para desativar: `launchctl bootout "gui/$(id -u)" ~/Library/LaunchAgents/com.nyfari.NyFusionMonitor.plist`
+e apague o plist. O `uninstall.sh` também remove esse agente.
+
+## Desinstalação
+
+```bash
+bash "/Applications/NyFusion Monitor.app/Contents/Resources/uninstall.sh"
+# ou, depois de montar o .dmg:
+bash /Volumes/NyFusion\ Monitor/uninstall.sh
+```
+
+Isso encerra o app (`--quit`), apaga `/Applications/NyFusion Monitor.app` e tira o
+LaunchAgent, se existir. Logs (`~/Library/Logs/Nyfari/NyFusionMonitor`) e
+preferências (`~/Library/Preferences/com.Nyfari.NyFusionMonitor.plist`) só são
+apagados com `--remove-data`.
+
+## Limitações conhecidas neste Alpha (Hackintosh Intel / Tahoe)
+
+- **Frequência da CPU**: o userspace expõe só o valor nominal (`hw.cpufrequency`,
+  2,2 GHz neste Xeon). O turbo ao vivo não aparece em sysctl.
+- **Temperatura e potência do pacote da CPU**: o AppleSMC/VirtualSMC abre, mas
+  as leituras IOConnect de chaves (TC0P etc.) retornam erro neste sistema;
+  não há CPUTIN/PECI no dicionário Super I/O. A UI mostra n/d.
+- **Fãs da CPU/chassis**: lidos do `SMCSuperIO` (IORegistry), sem root.
+- **GPU AMD**: uso, relógio, temperatura, potência, fã e VRAM via
+  `IOAccelerator` / `PerformanceStatistics`.
+- **FPS**: não há PresentMon/ETW nem injeção de hook no macOS; o snapshot e a
+  UI mostram n/d (`frame.active=false`).
+- **mDNS**: anunciado via Bonjour (`_nyfusion._tcp`). Alternativa: QR ou IP.
+
+## Licença
+
+O app e este pacote são **GNU GPL-3.0**. A cópia da licença vai no `.dmg` e
+dentro do `.app` (`Contents/Resources/LICENSE`).

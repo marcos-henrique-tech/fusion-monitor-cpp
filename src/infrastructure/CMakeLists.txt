@@ -23,6 +23,7 @@ target_sources(ny_infrastructure PRIVATE
         common/frame/IFrameMetricsBackend.hpp
         common/frame/FrameTargetPolicy.hpp
         common/frame/FrameMetricsBackendFactory.cpp
+        ../common/Logger.cpp
 
         stub/factory/StubProviderFactory.cpp
         stub/factory/StubProviderFactory.hpp
@@ -90,7 +91,6 @@ endif()
 if(WIN32)
 
     target_sources(ny_infrastructure PRIVATE
-            ../common/Logger.cpp
             windows/factory/WindowsProviderFactory.cpp
             windows/factory/WindowsProviderFactory.hpp
 
@@ -410,14 +410,35 @@ if(APPLE)
 
             mac/providers/MacCPUProvider.cpp
             mac/providers/MacCPUProvider.hpp
+            mac/providers/MacGPUProvider.cpp
+            mac/providers/MacGPUProvider.hpp
             mac/providers/MacMemoryProvider.cpp
             mac/providers/MacMemoryProvider.hpp
 
+            mac/sensors/cpu/MacCpuInfoSensor.cpp
+            mac/sensors/cpu/MacCpuInfoSensor.hpp
             mac/sensors/cpu/MacCpuUsageSensor.cpp
             mac/sensors/cpu/MacCpuUsageSensor.hpp
+            mac/sensors/cpu/MacCpuFrequencySensor.cpp
+            mac/sensors/cpu/MacCpuFrequencySensor.hpp
+            mac/sensors/cpu/MacCpuTemperatureSensor.cpp
+            mac/sensors/cpu/MacCpuTemperatureSensor.hpp
+            mac/sensors/ram/MacMemorySensor.cpp
+            mac/sensors/ram/MacMemorySensor.hpp
 
             mac/readers/MacSystemReader.cpp
             mac/readers/MacSystemReader.hpp
+            mac/readers/MacCpuInfoReader.cpp
+            mac/readers/MacCpuInfoReader.hpp
+
+            mac/smc/MacSmcClient.cpp
+            mac/smc/MacSmcClient.hpp
+    )
+
+    target_link_libraries(ny_infrastructure
+        PUBLIC
+            "-framework IOKit"
+            "-framework CoreFoundation"
     )
 
 endif()

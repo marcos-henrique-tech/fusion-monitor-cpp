@@ -1,6 +1,6 @@
 # NyFusion Monitor — Protocolo Mobile (LAN) · versão 1
 
-> Especificação do canal entre o **NyFusion Monitor** (desktop, Windows/Linux) e o
+> Especificação do canal entre o **NyFusion Monitor** (desktop, Windows/Linux/macOS) e o
 > **app mobile** (Android/iOS/tablet) que exibe as métricas em tempo real.
 > Texto em português; **identificadores, nomes de campos, códigos e valores JSON estão
 > em inglês** e devem ser usados exatamente como escritos.
@@ -134,8 +134,8 @@ mesmo `serverId` (TXT `id`) — o IP do PC pode ter mudado (DHCP).
 > `serverId` esperado.
 
 Quando o desktop roda com `--mobile-bind <ip>` (uso de teste), **não há anúncio mDNS**.
-Em Linux/macOS o anúncio ainda não está implementado ([§16](#16-plataformas-o-que-é-windows-only-e-o-que-é-compartilhado)):
-use QR ou IP manual.
+Em Linux o anúncio ainda não está implementado ([§16](#16-plataformas-o-que-é-windows-only-e-o-que-é-compartilhado)):
+use QR ou IP manual. No macOS o anúncio usa `DNSServiceRegister` (`dns_sd.h` / Bonjour).
 
 ## 4. Endpoint, URL e limites
 
@@ -935,14 +935,15 @@ INI em vez do registro — testes), `NY_MOBILE_MDNS_TEST=1` (anuncia no mDNS mes
 
 | Componente | Windows | Linux | macOS |
 |---|---|---|---|
-| Servidor WebSocket + protocolo (`WebSocketServer`, `MobileServer`) | ✅ | ✅ (Qt Network puro, mesmo código) | ✅ (mesmo código; app desktop ainda não suportado) |
+| Servidor WebSocket + protocolo (`WebSocketServer`, `MobileServer`) | ✅ | ✅ (Qt Network puro, mesmo código) | ✅ (mesmo código) |
 | Pareamento, tokens, QR (`PairingManager`, `PairingQr`, qrcodegen) | ✅ | ✅ | ✅ |
-| Intervalo configurável (`MonitorRuntime::setSampleIntervalMs`) | ✅ | ✅ | — |
-| Anúncio mDNS (`ServiceAdvertiser`) | ✅ `DnsServiceRegister` (dnsapi, Windows 10 1809+) | ❌ stub — planejado via Avahi (D-Bus) | ❌ stub — planejado via `dns_sd.h` |
-| Fonte de FPS/frametime (`frame.source`) | PresentMon/ETW | LD_PRELOAD hook / XCB Present | — |
-| Sensores CPU (temp/potência) | PawnIO opcional | hwmon + RAPL | — |
+| Intervalo configurável (`MonitorRuntime::setSampleIntervalMs`) | ✅ | ✅ | ✅ |
+| Anúncio mDNS (`ServiceAdvertiser`) | ✅ `DnsServiceRegister` (dnsapi, Windows 10 1809+) | ❌ stub — planejado via Avahi (D-Bus) | ✅ `DNSServiceRegister` (`dns_sd.h` / Bonjour) |
+| Fonte de FPS/frametime (`frame.source`) | PresentMon/ETW | LD_PRELOAD hook / XCB Present | ❌ sem injeção; a UI/snapshot mostra n/d |
+| Sensores CPU (temp/potência) | PawnIO opcional | hwmon + RAPL | uso/freq via sysctl/mach; fãs via Super I/O (IORegistry); temp/potência do pacote não expostas em userspace neste stack |
+| Sensores GPU | ADL / Performance counters | DRM/sysfs | ✅ IOAccelerator `PerformanceStatistics` (AMD neste hardware) |
 
-Sem mDNS (Linux/macOS), o app usa QR ou IP manual; o protocolo é idêntico.
+Sem mDNS no Linux, o app usa QR ou IP manual; o protocolo é idêntico.
 
 ## 17. Limitações conhecidas
 
@@ -985,4 +986,5 @@ cliente `System.Net.WebSockets.ClientWebSocket` em PowerShell:
 
 | Versão | Data | Mudanças |
 |---|---|---|
+| protocol **1** / schema **1** / QR `v` **1** | 01/12/2026 | macOS: anúncio mDNS via `DNSServiceRegister` (`dns_sd.h`). FPS no macOS continua indisponível sem injeção (snapshot `frame.active=false`, `fps` nulo). |
 | protocol **1** / schema **1** / QR `v` **1** | 30/11/2026 | Versão inicial: WebSocket `/nyfm`, descoberta `_nyfusion._tcp`, pareamento por PIN/código do QR, token de dispositivo (SHA-256 no desktop, 90 dias sem uso), mensagens `hello`/`pair`/`auth`/`authOk`/`snapshot`/`setInterval`/`intervalAck`/`intervalChanged`/`getSnapshot`/`ping`/`pong`/`unpair`/`unpaired`/`error`/`bye`, intervalos 500/750/1000/1500/2000 ms. App desktop 0.2.0. |

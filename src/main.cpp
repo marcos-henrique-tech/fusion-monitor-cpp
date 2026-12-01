@@ -23,8 +23,10 @@
 #include <fstream>
 #endif
 
-#if defined(Q_OS_WIN)
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
 #include "ny/log/Logger.hpp"
+#endif
+#if defined(Q_OS_WIN)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -244,6 +246,37 @@ void initFileLogging(int argc, char* argv[]) {
 } // namespace
 #endif
 
+
+#if defined(Q_OS_MACOS)
+namespace {
+void qtMessageHandlerMac(QtMsgType type, const QMessageLogContext& ctx, const QString& msg) {
+    ny::log::Level level = ny::log::Level::Info;
+    switch (type) {
+    case QtDebugMsg:    level = ny::log::Level::Debug; break;
+    case QtInfoMsg:     level = ny::log::Level::Info;  break;
+    case QtWarningMsg:  level = ny::log::Level::Warn;  break;
+    case QtCriticalMsg:
+    case QtFatalMsg:    level = ny::log::Level::Error; break;
+    }
+    const char* tag = (ctx.category && ctx.category[0] != '\0') ? ctx.category : "Qt";
+    ny::log::Logger::log(level, tag, qFormatLogMessage(type, ctx, msg).toStdString());
+}
+
+void initFileLoggingMac() {
+    QCoreApplication::setOrganizationName(QStringLiteral("Nyfari"));
+    QCoreApplication::setApplicationName(QStringLiteral("NyFusionMonitor"));
+    // Equivalente ao AppLocalData do Windows: Application Support; cópia em Logs é o hábito do macOS.
+    const QString logDir = QDir::homePath() + QStringLiteral("/Library/Logs/Nyfari/NyFusionMonitor");
+    QDir().mkpath(logDir);
+    const QString logPath = QDir(logDir).filePath(QStringLiteral("ny-fusion-monitor.log"));
+    ny::log::Logger::init(logPath.toStdString());
+    qInstallMessageHandler(qtMessageHandlerMac);
+    ny::log::Logger::log(ny::log::Level::Info, "App",
+        std::string("iniciando, log em ") + logPath.toStdString());
+}
+} // namespace
+#endif
+
 int main(int argc, char* argv[]) {
     enforceXWaylandIfNeeded();
     // resources.qrc (tema e ícones FM+) é compilado na biblioteca estática ny_ui: sem
@@ -252,6 +285,8 @@ int main(int argc, char* argv[]) {
 
 #if defined(Q_OS_WIN)
     initFileLogging(argc, argv);
+#elif defined(Q_OS_MACOS)
+    initFileLoggingMac();
 #endif
 
     QApplication app(argc, argv);
@@ -354,7 +389,7 @@ int main(int argc, char* argv[]) {
         const bool delivered = ny::ui::app::SingleInstance::sendToPrimary(QStringLiteral("quit"));
         qInfo().noquote() << (delivered ? "[App] instância em execução encerrando"
                                         : "[App] nenhuma instância em execução");
-#if defined(Q_OS_WIN)
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
         ny::log::Logger::shutdown();
 #endif
         return 0;
@@ -365,7 +400,7 @@ int main(int argc, char* argv[]) {
         const bool delivered = ny::ui::app::SingleInstance::sendToPrimary(QStringLiteral("pair"), 5000, &reply);
         if (!delivered) {
             qInfo().noquote() << "[App] nenhuma instância em execução; inicie o app (ex.: --background) e repita --pair";
-#if defined(Q_OS_WIN)
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
             ny::log::Logger::shutdown();
 #endif
             return 1;
@@ -376,7 +411,7 @@ int main(int argc, char* argv[]) {
         const QByteArray out = reply.toUtf8() + '\n';
         fwrite(out.constData(), 1, static_cast<size_t>(out.size()), stdout);
         fflush(stdout);
-#if defined(Q_OS_WIN)
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
         ny::log::Logger::shutdown();
 #endif
         return 0;
@@ -450,7 +485,7 @@ int main(int argc, char* argv[]) {
         const bool delivered = ny::ui::app::SingleInstance::sendToPrimary(command);
         qInfo().noquote() << "[App] já existe uma instância em execução; comando" << command
                           << (delivered ? "entregue" : "não confirmado");
-#if defined(Q_OS_WIN)
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
         ny::log::Logger::shutdown();
 #endif
         return 0;
@@ -485,6 +520,8 @@ int main(int argc, char* argv[]) {
 
 #if defined(Q_OS_WIN)
     g_shutdownComplete.store(true);
+#endif
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     ny::log::Logger::shutdown();
 #endif
     return exitCode;
