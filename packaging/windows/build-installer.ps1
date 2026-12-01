@@ -46,13 +46,27 @@ function Get-RepoRoot {
     return $root
 }
 
-function Get-ProjectVersion([string]$RepoRoot) {
+function Get-ProjectVersionInfo([string]$RepoRoot) {
     $cmake = Get-Content (Join-Path $RepoRoot "CMakeLists.txt") -Raw
     $m = [regex]::Match($cmake, 'project\s*\(\s*ny_fusion_monitor\s+VERSION\s+([0-9]+(?:\.[0-9]+)*)')
     if (-not $m.Success) { throw "Não foi possível ler project(VERSION) em CMakeLists.txt" }
-    return $m.Groups[1].Value
+    $pre = ""
+    $pm = [regex]::Match($cmake, 'set\(\s*NY_VERSION_PRERELEASE\s+"([^"]*)"')
+    if ($pm.Success) { $pre = $pm.Groups[1].Value }
+    $numeric = $m.Groups[1].Value
+    $display = if ($pre) { "$numeric $pre" } else { $numeric }
+    $outputBase = if ($pre) {
+        "NyFusionMonitor-$numeric-$($pre.ToLowerInvariant())-win64-setup"
+    } else {
+        "NyFusionMonitor-$numeric-win64-setup"
+    }
+    [pscustomobject]@{
+        Numeric    = $numeric
+        PreRelease = $pre
+        Display    = $display
+        OutputBase = $outputBase
+    }
 }
-
 function Find-VcVars64 {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
     if (Test-Path $vswhere) {
@@ -257,7 +271,7 @@ function Test-DeployDependencies {
 
 # ── Fluxo principal ────────────────────────────────────────────────────────
 $RepoRoot = Get-RepoRoot
-$Version = Get-ProjectVersion $RepoRoot
+$Ver = Get-ProjectVersionInfo $RepoRoot
 $VcVars = Find-VcVars64
 $CMake = Find-CMake $VcVars
 $Windeploy = Join-Path $QtPrefix "bin\windeployqt.exe"
@@ -272,7 +286,7 @@ $InstallerDir = Join-Path $RepoRoot "out\installer"
 $Iss = Join-Path $PSScriptRoot "NyFusionMonitor.iss"
 
 Write-Host "NyFusion Monitor - empacotamento Windows"
-Write-Host "  versão (CMake): $Version"
+Write-Host "  versão (CMake): $($Ver.Display) (numérica $($Ver.Numeric))"
 Write-Host "  raiz:           $RepoRoot"
 Write-Host "  Qt:             $QtPrefix"
 Write-Host "  CMake:          $CMake"
@@ -349,10 +363,10 @@ if (Test-Path $depReport) {
     Remove-Item $depReport -Force
 }
 
-$isccCmd = "`"$ISCC`" /O`"$InstallerDir`" /DMyAppVersion=$Version /DDeployDir=`"$DeployDir`" /DRepoRoot=`"$RepoRoot`" `"$Iss`""
+$isccCmd = "`"$ISCC`" /O`"$InstallerDir`" /DMyNumericVersion=$($Ver.Numeric) /DMyPreRelease=$($Ver.PreRelease) /DDeployDir=`"$DeployDir`" /DRepoRoot=`"$RepoRoot`" `"$Iss`""
 Invoke-VsDevCommand -VcVars $VcVars -Command $isccCmd
 
-$setup = Get-ChildItem $InstallerDir -Filter "NyFusionMonitor-$Version-win64-setup.exe" | Select-Object -First 1
+$setup = Get-ChildItem $InstallerDir -Filter "$($Ver.OutputBase).exe" | Select-Object -First 1
 if (-not $setup) { throw "O Inno Setup não gerou o instalador esperado em $InstallerDir" }
 
 Write-Host ""

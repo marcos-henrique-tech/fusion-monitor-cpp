@@ -1,0 +1,11 @@
+#pragma once
+/**
+ * Gerado pelo CMake a partir de ny_version.hpp.in. Não edite o .hpp gerado.
+ */
+#define NY_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
+#define NY_VERSION_MINOR @PROJECT_VERSION_MINOR@
+#define NY_VERSION_PATCH @PROJECT_VERSION_PATCH@
+#define NY_VERSION_NUMERIC "@PROJECT_VERSION@"
+#define NY_VERSION_PRERELEASE "@NY_VERSION_PRERELEASE@"
+#define NY_VERSION_DISPLAY "@NY_VERSION_DISPLAY@"
+#define NY_VERSION_UI "@NY_VERSION_UI@"

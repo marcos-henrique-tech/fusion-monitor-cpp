@@ -16,6 +16,7 @@
 
 #include "app/AppShell.hpp"
 #include "app/SingleInstance.hpp"
+#include "ny_version.hpp"
 
 #if defined(Q_OS_WIN)
 #include "ny/log/Logger.hpp"
@@ -249,7 +250,7 @@ int main(int argc, char* argv[]) {
 #endif
 
     QApplication app(argc, argv);
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.2.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral(NY_VERSION_DISPLAY));
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("NyFusion Monitor"));

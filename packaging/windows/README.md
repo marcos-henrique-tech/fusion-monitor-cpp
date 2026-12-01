@@ -49,6 +49,6 @@ O desinstalador aparece em Aplicativos e recursos. Remove arquivos, atalhos e a 
 Na instalação **com administrador** (todos os usuários), o script cria uma regra de entrada só para o executável instalado, **rede privada**, TCP 47800 (servidor do app mobile). A desinstalação remove essa regra. A instalação só para o usuário atual não altera o firewall (falta privilégio); o Windows pode perguntar na primeira conexão.
 
 Este repositório / script de build **não** instala driver, não liga test-signing e não dispara a instalação elevada na máquina de desenvolvimento.
-A versão gravada no setup é a de `project(... VERSION ...)` no `CMakeLists.txt` (hoje 0.0.3). A interface ainda exibe "v0.2" no canto da janela e no recurso de versão do .exe; isso não foi alterado neste empacotamento.
+A versão numérica vem de `project(... VERSION ...)` no `CMakeLists.txt` (hoje 0.12.0). O rótulo de pré-lançamento `NY_VERSION_PRERELEASE` (hoje Alpha) entra na exibição: AppVersion "0.12.0 Alpha", UI "v0.12.0 Alpha", e o ficheiro `NyFusionMonitor-0.12.0-alpha-win64-setup.exe`. O recurso de versão do .exe usa ProductVersion "0.12.0 Alpha" e FileVersion numérico 0.12.0.0.
 
 O Qt desta máquina liga `icuuc.dll` do próprio Windows (Windows 10+); essas DLLs não são copiadas para o pacote. O `vc_redist.x64.exe` gerado pelo windeployqt também não entra no instalador — o runtime MSVC vai no modo app-local (`msvcp140.dll`, `vcruntime140.dll`, etc. ao lado do exe).

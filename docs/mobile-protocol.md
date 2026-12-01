@@ -14,7 +14,7 @@
 > | Porta padrão | **47800** (o desktop tenta 47800–47809 se estiver ocupada) |
 > | Subprotocolo (opcional) | `nyfm.v1` |
 > | Descoberta | mDNS/DNS-SD `_nyfusion._tcp.local` · QR code · IP manual |
-> | Versão do app desktop que implementa | 0.2.0 |
+> | Versão do app desktop que implementa | 0.12.0 Alpha |
 
 ## Sumário
 
@@ -118,7 +118,7 @@ mesmo `serverId` (TXT `id`) — o IP do PC pode ter mudado (DHCP).
 | Chave | Exemplo | Significado |
 |---|---|---|
 | `app` | `nyfm` | Identifica o NyFusion Monitor. Ignore serviços sem `app=nyfm`. |
-| `ver` | `0.2.0` | Versão do app desktop (informativo). |
+| `ver` | `0.12.0 Alpha` | Versão do app desktop (informativo). |
 | `proto` | `1` | Versão do protocolo. Se maior que a suportada pelo app, avise o usuário. |
 | `schema` | `1` | Versão do schema do snapshot. |
 | `path` | `/nyfm` | Caminho do WebSocket. |
@@ -261,7 +261,7 @@ Regras gerais:
 Enviado assim que o WebSocket abre.
 
 ```json
-{"type":"hello","protocol":1,"schema":1,"app":"NyFusion Monitor","appVersion":"0.2.0",
+{"type":"hello","protocol":1,"schema":1,"app":"NyFusion Monitor","appVersion":"0.12.0 Alpha",
  "machine":"DRAGON","serverId":"af9cce06-09c0-4e93-9ab4-3696acd96c4e",
  "auth":["token","pin","code"],"pairingOpen":false,
  "intervalsMs":[500,750,1000,1500,2000],"defaultIntervalMs":1000,"currentIntervalMs":1000,

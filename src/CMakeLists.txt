@@ -9,6 +9,12 @@ if (UNIX AND NOT APPLE)
     add_subdirectory(hook)
 endif()
 
+# Versão gerada a partir do CMakeLists da raiz (ny_version.hpp / ny_version_win.h).
+set(NY_GENERATED_DIR "${CMAKE_BINARY_DIR}/generated")
+file(MAKE_DIRECTORY "${NY_GENERATED_DIR}")
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/ny_version.hpp.in" "${NY_GENERATED_DIR}/ny_version.hpp" @ONLY)
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/ny_version_win.h.in" "${NY_GENERATED_DIR}/ny_version_win.h" @ONLY)
+
 add_executable(ny_fusion_monitor
         main.cpp
   )
@@ -23,6 +29,7 @@ target_link_libraries(ny_fusion_monitor
 target_include_directories(ny_fusion_monitor
         PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
+        ${NY_GENERATED_DIR}
 )
 
 # Windows: o executável é GUI (sem janela de console). Os logs vão para arquivo;
@@ -31,6 +38,7 @@ if(WIN32)
     set_target_properties(ny_fusion_monitor PROPERTIES WIN32_EXECUTABLE TRUE)
     # Ícone do .exe (Explorer/atalhos/janelas) + informações de versão.
     target_sources(ny_fusion_monitor PRIVATE ny_fusion_monitor.rc)
+    set_property(SOURCE ny_fusion_monitor.rc APPEND PROPERTY INCLUDE_DIRECTORIES "${NY_GENERATED_DIR}")
 endif()
 
 # ============================================================

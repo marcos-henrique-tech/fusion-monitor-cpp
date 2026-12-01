@@ -2,14 +2,25 @@
 ; Gerado/atualizado pelo empacotamento em packaging/windows/build-installer.ps1.
 ; Não commitar o .exe de saída (out/installer/).
 
-#ifndef MyAppVersion
-  #define MyAppVersion "0.0.3"
+#ifndef MyNumericVersion
+  #define MyNumericVersion "0.12.0"
+#endif
+#ifndef MyPreRelease
+  #define MyPreRelease "Alpha"
 #endif
 #ifndef DeployDir
   #error Defina DeployDir (pasta gerada pelo build-installer.ps1)
 #endif
 #ifndef RepoRoot
   #error Defina RepoRoot (raiz do repositório)
+#endif
+
+#if MyPreRelease == ""
+  #define MyAppVersion MyNumericVersion
+  #define MyOutputBase "NyFusionMonitor-" + MyNumericVersion + "-win64-setup"
+#else
+  #define MyAppVersion MyNumericVersion + " " + MyPreRelease
+  #define MyOutputBase "NyFusionMonitor-" + MyNumericVersion + "-" + LowerCase(MyPreRelease) + "-win64-setup"
 #endif
 
 #define MyAppName "NyFusion Monitor"
@@ -26,7 +37,7 @@ AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppCopyright=Copyright (C) 2026 Nyfari. GPL-3.0-or-later
-VersionInfoVersion={#MyAppVersion}.0
+VersionInfoVersion={#MyNumericVersion}.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName}
 VersionInfoCopyright=Copyright (C) 2026 Nyfari. GPL-3.0-or-later
@@ -52,7 +63,7 @@ CloseApplications=yes
 RestartApplications=no
 ChangesAssociations=no
 OutputDir={#RepoRoot}\out\installer
-OutputBaseFilename=NyFusionMonitor-{#MyAppVersion}-win64-setup
+OutputBaseFilename={#MyOutputBase}
 ; Sem assinatura de código (não exigido nesta fase).
 SignedUninstaller=no
 UsedUserAreasWarning=no

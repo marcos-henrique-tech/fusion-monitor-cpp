@@ -3,12 +3,13 @@
 // fm-dark.ico: tile escuro (32-256 px) + glifo FM+ sem tile (16-24 px).
 // Gerado por tools/icons/make_icons.py a partir da logo oficial.
 #include <winver.h>
+#include "ny_version_win.h"
 
 IDI_ICON1 ICON "ui/resources/icons/fm-dark.ico"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 0,2,0,0
- PRODUCTVERSION 0,2,0,0
+ FILEVERSION NY_RC_FILEVERSION
+ PRODUCTVERSION NY_RC_FILEVERSION
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS VOS_NT_WINDOWS32
@@ -21,12 +22,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Nyfari"
             VALUE "FileDescription", "NyFusion Monitor"
-            VALUE "FileVersion", "0.2.0.0"
+            VALUE "FileVersion", NY_RC_FILEVERSION_STR
             VALUE "InternalName", "ny_fusion_monitor"
             VALUE "LegalCopyright", "Copyright (C) 2026 Nyfari. GPL-3.0-or-later"
             VALUE "OriginalFilename", "ny_fusion_monitor.exe"
             VALUE "ProductName", "NyFusion Monitor"
-            VALUE "ProductVersion", "0.2.0.0"
+            VALUE "ProductVersion", NY_RC_PRODUCTVERSION_STR
         END
     END
     BLOCK "VarFileInfo"

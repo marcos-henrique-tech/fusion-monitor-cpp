@@ -134,7 +134,10 @@ void MainWindow::buildTopbar(QWidget* topWidget) {
     m_overlayDetailLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
 
     // Right: version
-    auto* versionLabel = new QLabel("v0.2", topWidget);
+    auto* versionLabel = new QLabel(topWidget);
+    const QString appVersion = QCoreApplication::applicationVersion();
+    versionLabel->setText(appVersion.startsWith(QLatin1Char('v')) ? appVersion
+                                                                 : (QStringLiteral("v") + appVersion));
     versionLabel->setObjectName("topbarVersion");
 
     layout->addWidget(m_overlayStatusBadge);
