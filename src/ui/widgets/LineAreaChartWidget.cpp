@@ -154,14 +154,22 @@ void LineAreaChartWidget::setTitle(const QString& title) { m_title = title; upda
 void LineAreaChartWidget::setMaxPoints(int maxPoints) {
     m_maxPts = qMax(2, maxPoints);
     while (static_cast<int>(m_data.size()) > m_maxPts) m_data.pop_front();
+    m_equalRun = qMin(m_equalRun, static_cast<int>(m_data.size()));
     update();
 }
 void LineAreaChartWidget::addPoint(float value) {
+    // Série cheia em que todos os pontos já são iguais a `value`: deslocar a janela não
+    // muda nenhum pixel, então não repinta (temperaturas estáveis ficam sem custo).
+    const bool unchanged = static_cast<int>(m_data.size()) >= m_maxPts
+        && m_equalRun >= static_cast<int>(m_data.size())
+        && value == m_data.back();
+    m_equalRun = (!m_data.empty() && m_data.back() == value) ? m_equalRun + 1 : 1;
     m_data.push_back(value);
     while (static_cast<int>(m_data.size()) > m_maxPts) m_data.pop_front();
-    update();
+    m_equalRun = qMin(m_equalRun, static_cast<int>(m_data.size()));
+    if (!unchanged) update();
 }
-void LineAreaChartWidget::clearPoints() { m_data.clear(); update(); }
+void LineAreaChartWidget::clearPoints() { m_data.clear(); m_equalRun = 0; update(); }
 void LineAreaChartWidget::setShowTitle(bool enabled) { m_showTitle = enabled; update(); }
 void LineAreaChartWidget::setShowGrid(bool enabled) { m_showGrid = enabled; update(); }
 void LineAreaChartWidget::setShowCurrentValue(bool enabled) { m_showCurrentValue = enabled; update(); }
