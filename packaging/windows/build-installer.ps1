@@ -269,6 +269,80 @@ function Test-DeployDependencies {
     Write-Host "dumpbin: todas as dependências não-sistema estão no pacote."
 }
 
+function Get-OfficialPawnIoSetup([string]$RepoRoot) {
+    <#
+      Baixa o PawnIO_setup.exe oficial (latest no GitHub namazso/PawnIO.Setup),
+      confere o digest SHA256 publicado no release e a assinatura Authenticode.
+      O binário fica em third_party/download/pawnio/ (gitignored). NÃO executa o setup.
+    #>
+    $cacheDir = Join-Path $RepoRoot "third_party\download\pawnio"
+    New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+
+    $headers = @{
+        "User-Agent" = "NyFusionMonitor-installer-build"
+        "Accept"     = "application/vnd.github+json"
+    }
+    $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/namazso/PawnIO.Setup/releases/latest" -Headers $headers
+    $asset = @($rel.assets) | Where-Object { $_.name -eq "PawnIO_setup.exe" } | Select-Object -First 1
+    if (-not $asset) {
+        throw "O release $($rel.tag_name) de namazso/PawnIO.Setup não tem PawnIO_setup.exe"
+    }
+
+    $expected = $null
+    if ($asset.digest -match 'sha256:([0-9A-Fa-f]{64})') {
+        $expected = $Matches[1].ToUpperInvariant()
+    }
+
+    $dest = Join-Path $cacheDir "PawnIO_setup.exe"
+    $metaPath = Join-Path $cacheDir "PawnIO_setup.verified.txt"
+    $needDownload = $true
+    if (Test-Path $dest) {
+        $existing = (Get-FileHash -Path $dest -Algorithm SHA256).Hash.ToUpperInvariant()
+        if ($expected -and $existing -eq $expected) {
+            $needDownload = $false
+            Write-Host "Cache do PawnIO_setup.exe reutilizado (SHA256 $existing)."
+        }
+    }
+    if ($needDownload) {
+        Write-Host "Baixando $($rel.tag_name) de $($asset.browser_download_url)"
+        Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $dest -UseBasicParsing -Headers @{ "User-Agent" = "NyFusionMonitor-installer-build" }
+    }
+
+    $hash = (Get-FileHash -Path $dest -Algorithm SHA256).Hash.ToUpperInvariant()
+    if ($expected -and $hash -ne $expected) {
+        throw "SHA256 do PawnIO_setup.exe ($hash) não confere com o digest do GitHub ($expected)."
+    }
+
+    $sig = Get-AuthenticodeSignature -FilePath $dest
+    if ($sig.Status -ne "Valid") {
+        throw "Assinatura Authenticode inválida para PawnIO_setup.exe: $($sig.Status) $($sig.StatusMessage)"
+    }
+    $subject = $sig.SignerCertificate.Subject
+    if ($subject -notmatch 'namazso') {
+        throw "O signatário Authenticode não parece ser namazso: $subject"
+    }
+
+    $meta = @"
+version=$($rel.tag_name)
+url=$($asset.browser_download_url)
+size=$($asset.size)
+sha256=$hash
+githubDigest=$expected
+authenticodeStatus=$($sig.Status)
+signerSubject=$subject
+signerIssuer=$($sig.SignerCertificate.Issuer)
+thumbprint=$($sig.SignerCertificate.Thumbprint)
+notBefore=$($sig.SignerCertificate.NotBefore.ToString('o'))
+notAfter=$($sig.SignerCertificate.NotAfter.ToString('o'))
+verifiedAt=$([DateTimeOffset]::Now.ToString('o'))
+silentSwitch=-install -silent
+validExitCodes=0,3010
+"@
+    Set-Content -Path $metaPath -Value $meta -Encoding UTF8
+    Write-Host "PawnIO setup $($rel.tag_name): SHA256=$hash Authenticode=$($sig.Status) signer=$subject"
+    return $dest
+}
+
 # ── Fluxo principal ────────────────────────────────────────────────────────
 $RepoRoot = Get-RepoRoot
 $Ver = Get-ProjectVersionInfo $RepoRoot
@@ -325,7 +399,7 @@ Copy-AppLocalCrt -DeployDir $DeployDir -VcVars $VcVars
 # Nao embarcamos esse instalador: o CRT ja vai app-local (funciona sem admin).
 Get-ChildItem $DeployDir -Filter "vc_redist*.exe" | Remove-Item -Force
 
-Write-Step "Copiando licenças e módulos PawnIO (sem o driver)"
+Write-Step "Copiando licenças e módulos PawnIO"
 $licDir = Join-Path $DeployDir "licenses"
 New-Item -ItemType Directory -Force -Path $licDir | Out-Null
 Copy-Item (Join-Path $RepoRoot "LICENSE") (Join-Path $DeployDir "LICENSE.txt") -Force
@@ -337,14 +411,25 @@ $pmLic = Join-Path $RepoRoot "bin\Release\licenses\PresentMon-LICENSE.txt"
 if (Test-Path $pmLic) {
     Copy-Item $pmLic (Join-Path $licDir "PresentMon-LICENSE.txt") -Force
 }
+$pawnLic = Join-Path $RepoRoot "packaging\windows\licenses\PawnIO-LICENSE.txt"
+if (-not (Test-Path $pawnLic)) { throw "Falta a licença do PawnIO em $pawnLic" }
+Copy-Item $pawnLic (Join-Path $licDir "PawnIO-LICENSE.txt") -Force
+$pawnCopying = Join-Path $RepoRoot "packaging\windows\licenses\PawnIO-COPYING.txt"
+if (Test-Path $pawnCopying) {
+    Copy-Item $pawnCopying (Join-Path $licDir "PawnIO-COPYING.txt") -Force
+}
+
 $pawnSrc = Join-Path $RepoRoot "bin\Release\pawnio"
 $pawnDst = Join-Path $DeployDir "pawnio"
 if (Test-Path $pawnSrc) {
     New-Item -ItemType Directory -Force -Path $pawnDst | Out-Null
     Copy-Item (Join-Path $pawnSrc "*") $pawnDst -Force
 } else {
-    Write-Warning "Pasta pawnio não encontrada em bin\Release (módulos opcionais; o driver NÃO é instalado)."
+    Write-Warning "Pasta pawnio não encontrada em bin\Release (módulos IntelMSR/LpcIO)."
 }
+
+Write-Step "Obtendo o instalador oficial do PawnIO (somente download e verificação; não executa)"
+$PawnIoSetup = Get-OfficialPawnIoSetup -RepoRoot $RepoRoot
 
 # Não levar PDBs / arquivos de desenvolvimento para o instalador.
 Get-ChildItem $DeployDir -Recurse -Include *.pdb,*.ilk,*.lib,*.exp,*.obj | Remove-Item -Force -ErrorAction SilentlyContinue
@@ -363,7 +448,7 @@ if (Test-Path $depReport) {
     Remove-Item $depReport -Force
 }
 
-$isccCmd = "`"$ISCC`" /O`"$InstallerDir`" /DMyNumericVersion=$($Ver.Numeric) /DMyPreRelease=$($Ver.PreRelease) /DDeployDir=`"$DeployDir`" /DRepoRoot=`"$RepoRoot`" `"$Iss`""
+$isccCmd = "`"$ISCC`" /O`"$InstallerDir`" /DMyNumericVersion=$($Ver.Numeric) /DMyPreRelease=$($Ver.PreRelease) /DDeployDir=`"$DeployDir`" /DRepoRoot=`"$RepoRoot`" /DPawnIoSetup=`"$PawnIoSetup`" `"$Iss`""
 Invoke-VsDevCommand -VcVars $VcVars -Command $isccCmd
 
 $setup = Get-ChildItem $InstallerDir -Filter "$($Ver.OutputBase).exe" | Select-Object -First 1

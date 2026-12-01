@@ -133,3 +133,6 @@ Desktop.ini
 # Empacotamento Windows (saída; os scripts ficam em packaging/windows/)
 # ============================================
 /dist/
+
+# Cache de downloads oficiais (PawnIO_setup.exe, hashes). Não commitar binários.
+/third_party/download/

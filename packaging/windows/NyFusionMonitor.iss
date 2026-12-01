@@ -14,6 +14,9 @@
 #ifndef RepoRoot
   #error Defina RepoRoot (raiz do repositório)
 #endif
+#ifndef PawnIoSetup
+  #error Defina PawnIoSetup (PawnIO_setup.exe oficial, não entra em {app})
+#endif
 
 #if MyPreRelease == ""
   #define MyAppVersion MyNumericVersion
@@ -45,6 +48,8 @@ DefaultDirName={autopf}\{#MyAppPublisher}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 LicenseFile={#RepoRoot}\LICENSE
+; Licença oficial do PawnIO (GPL-2 + exceção), embutida no instalador.
+InfoAfterFile={#RepoRoot}\packaging\windows\licenses\PawnIO-LICENSE.txt
 SetupIconFile={#RepoRoot}\src\ui\resources\icons\fm-dark.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
@@ -72,24 +77,51 @@ UsedUserAreasWarning=no
 Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[Messages]
+brazilianportuguese.InfoAfterLabel=Licença do driver PawnIO (GPL-2)
+english.InfoAfterLabel=PawnIO driver license (GPL-2)
+
 [CustomMessages]
 brazilianportuguese.LaunchAfter=Abrir o NyFusion Monitor agora
 brazilianportuguese.CreateDesktop=Criar atalho na Área de trabalho
 brazilianportuguese.AutoStart=Iniciar com o Windows (em segundo plano)
 brazilianportuguese.RemoveDataPrompt=Remover também as configurações e os logs deste usuário?%n%nIsso apaga as preferências (overlay, pareamento do celular etc.) e a pasta:%n%1
 brazilianportuguese.CloseFailed=Feche o NyFusion Monitor e tente novamente.
+brazilianportuguese.InstallPawnIO=Instalar driver PawnIO (temperatura da CPU, fans)
+brazilianportuguese.PawnIOGroup=Driver de sensores
+brazilianportuguese.InstallingPawnIO=Instalando o driver PawnIO…
+brazilianportuguese.PawnIOSetupMissing=O instalador oficial do PawnIO não foi encontrado no pacote. Instale o PawnIO à parte em https://pawnio.eu
+brazilianportuguese.PawnIOSetupFailed=A instalação do PawnIO não concluiu (código %1). O NyFusion Monitor foi instalado; você pode instalar o PawnIO depois em https://pawnio.eu
+brazilianportuguese.PawnIOAlready=PawnIO já está instalado neste computador; o instalador não o altera e a desinstalação deste app também não o remove.
+brazilianportuguese.PawnIOPerUser=A instalação só para este usuário não instala o driver PawnIO (é preciso administrador). Para temperatura da CPU, instale o PawnIO à parte (https://pawnio.eu) ou execute este instalador para todos os usuários.
+brazilianportuguese.PawnIOWillInstall=O driver PawnIO oficial será instalado em silêncio (-install -silent) se ainda não estiver presente. A desinstalação deste app não remove o PawnIO.
+brazilianportuguese.PawnIOSkipped=O driver PawnIO não será instalado (tarefa desmarcada). Você pode instalá-lo depois em https://pawnio.eu. A desinstalação deste app não remove o PawnIO.
 english.LaunchAfter=Open NyFusion Monitor now
 english.CreateDesktop=Create a desktop shortcut
 english.AutoStart=Start with Windows (in the background)
 english.RemoveDataPrompt=Also remove this user's settings and logs?%n%nThis deletes preferences (overlay, phone pairing, etc.) and the folder:%n%1
 english.CloseFailed=Please close NyFusion Monitor and try again.
+english.InstallPawnIO=Install PawnIO driver (CPU temperature, fans)
+english.PawnIOGroup=Sensor driver
+english.InstallingPawnIO=Installing the PawnIO driver...
+english.PawnIOSetupMissing=The official PawnIO setup was not found in this package. Please install PawnIO separately from https://pawnio.eu
+english.PawnIOSetupFailed=PawnIO setup did not finish (code %1). NyFusion Monitor is installed; you can install PawnIO later from https://pawnio.eu
+english.PawnIOAlready=PawnIO is already installed on this computer; this setup will not change it, and uninstalling this app will not remove it.
+english.PawnIOPerUser=A per-user install cannot install the PawnIO driver (administrator rights are required). For CPU temperature, install PawnIO separately (https://pawnio.eu) or run this setup for all users.
+english.PawnIOWillInstall=The official PawnIO driver will be installed silently (-install -silent) if it is not already present. Uninstalling this app does not remove PawnIO.
+english.PawnIOSkipped=The PawnIO driver will not be installed (task unchecked). You can install it later from https://pawnio.eu. Uninstalling this app does not remove PawnIO.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktop}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "autostart"; Description: "{cm:AutoStart}"; Flags: unchecked
+; Marcada por padrão só na instalação all-users (administrador) e se o PawnIO ainda não existe.
+; Em modo por usuário a tarefa nem aparece (precisa de admin para instalar o driver).
+Name: "installpawnio"; Description: "{cm:InstallPawnIO}"; GroupDescription: "{cm:PawnIOGroup}"; Check: ShouldOfferPawnIoTask
 
 [Files]
 Source: "{#DeployDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Setup oficial do PawnIO: só no payload do instalador, extraído para {tmp}, não fica em {app}.
+Source: "{#PawnIoSetup}"; DestDir: "{tmp}"; DestName: "PawnIO_setup.exe"; Flags: deleteafterinstall
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Comment: "{#MyAppName}"
@@ -126,6 +158,85 @@ Filename: "{sys}\netsh.exe"; \
 const
   AppExeName = '{#MyAppExeName}';
   AppMutexName = '{#MyAppMutex}';
+  { ERROR_SUCCESS_REBOOT_REQUIRED — documentado no PawnIO 2.2.0 para modo silencioso. }
+  ERROR_SUCCESS_REBOOT_REQUIRED = 3010;
+
+var
+  PawnIoNeedsRestart: Boolean;
+
+function IsPawnIoAlreadyInstalled: Boolean;
+begin
+  { Serviço ou chave de desinstalação (HKLM, visão nativa 64 bits deste setup). }
+  Result := RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\PawnIO')
+    or RegKeyExists(HKLM, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO');
+end;
+
+function ShouldOfferPawnIoTask: Boolean;
+begin
+  Result := IsAdminInstallMode and (not IsPawnIoAlreadyInstalled);
+end;
+
+procedure InstallPawnIoIfRequested;
+var
+  ResultCode: Integer;
+  SetupPath: String;
+begin
+  if not IsAdminInstallMode then
+    Exit;
+  if not WizardIsTaskSelected('installpawnio') then
+    Exit;
+  if IsPawnIoAlreadyInstalled then
+    Exit;
+
+  SetupPath := ExpandConstant('{tmp}\PawnIO_setup.exe');
+  if not FileExists(SetupPath) then
+  begin
+    MsgBox(CustomMessage('PawnIOSetupMissing'), mbError, MB_OK);
+    Exit;
+  end;
+
+  WizardForm.StatusLabel.Caption := CustomMessage('InstallingPawnIO');
+  if not Exec(SetupPath, '-install -silent', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  begin
+    MsgBox(FmtMessage(CustomMessage('PawnIOSetupFailed'), [SysErrorMessage(ResultCode)]), mbError, MB_OK);
+    Exit;
+  end;
+
+  if ResultCode = ERROR_SUCCESS_REBOOT_REQUIRED then
+    PawnIoNeedsRestart := True
+  else if ResultCode <> 0 then
+    MsgBox(FmtMessage(CustomMessage('PawnIOSetupFailed'), [IntToStr(ResultCode)]), mbError, MB_OK);
+end;
+
+function NeedRestart: Boolean;
+begin
+  Result := PawnIoNeedsRestart;
+end;
+
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
+  MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+begin
+  Result := MemoDirInfo + NewLine + NewLine + MemoGroupInfo;
+  if MemoTasksInfo <> '' then
+    Result := Result + NewLine + NewLine + MemoTasksInfo;
+
+  Result := Result + NewLine + NewLine;
+  if not IsAdminInstallMode then
+    Result := Result + CustomMessage('PawnIOPerUser')
+  else if IsPawnIoAlreadyInstalled then
+    Result := Result + CustomMessage('PawnIOAlready')
+  else if WizardIsTaskSelected('installpawnio') then
+    Result := Result + CustomMessage('PawnIOWillInstall')
+  else
+    Result := Result + CustomMessage('PawnIOSkipped');
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    InstallPawnIoIfRequested;
+end;
+
 
 function IsProcessRunning(const FileName: String): Boolean;
 var
