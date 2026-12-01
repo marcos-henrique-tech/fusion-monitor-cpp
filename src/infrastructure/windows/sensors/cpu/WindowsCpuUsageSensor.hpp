@@ -19,6 +19,7 @@
 #include <vector>
 #include <cstdint>
 #include "common/cpu/ICpuUsageSensor.hpp"
+#include "windows/readers/cpu/ProcessorTimesReader.hpp"
 
 namespace ny::infra::windows::sensor {
 
@@ -39,6 +40,12 @@ namespace ny::infra::windows::sensor {
 
         double m_totalUsage{ 0.0 };
         std::vector<double> m_perThreadUsage;
+
+        /// Amostra anterior por processador lógico (NtQuerySystemInformation).
+        std::vector<ny::infra::windows::reader::ProcessorTimes> m_previousPerCpu;
+
+        bool updatePerProcessor();
+        void updateFromSystemTimes();
     };
 
 }

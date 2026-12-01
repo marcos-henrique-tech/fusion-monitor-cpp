@@ -21,6 +21,8 @@ namespace ny::log {
     class Logger {
     public:
         // Inicializa o logger. Se logFilePath vazio -> só OutputDebugString.
+        // Se o arquivo já existir e passar de ~5 MiB, ele é rotacionado para
+        // "<path>.1" (um único backup) antes de reabrir em modo append.
         static void init(const std::string& logFilePath);
         static void shutdown();
 

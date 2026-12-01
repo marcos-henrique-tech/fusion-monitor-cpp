@@ -19,15 +19,28 @@
  *
  * Detecção de API gráfica:
  *   /proc/{pid}/maps → DXVK/VKD3D/Vulkan/OpenGL
+ *
+ * Windows — backend de plataforma (IFrameMetricsBackend):
+ *   PresentMonFrameBackend (Intel PresentData, ETW realtime em processo, sem
+ *   serviço). API gráfica = runtime do PresentMon + módulos do processo
+ *   (EnumProcessModulesEx). Sem privilégio ETW os valores ficam vazios e
+ *   statusText explica o motivo; nova tentativa a cada 30 s.
  */
 #ifndef NY_FUSION_MONITOR_FRAME_METRICS_SERVICE_HPP
 #define NY_FUSION_MONITOR_FRAME_METRICS_SERVICE_HPP
 
 #include <QAbstractNativeEventFilter>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QSet>
 #include <QString>
 #include <QTimer>
+
+#include <memory>
+
+namespace ny::infra::common::frame {
+class IFrameMetricsBackend;
+}
 
 #if defined(Q_OS_LINUX) && defined(NY_HAS_XCB_PRESENT)
 #  include <xcb/xcb.h>
@@ -43,16 +56,40 @@ public:
     struct FrameMetrics final {
         float   fps{0.0f};
         float   frameTimeMs{0.0f};
+        float   frameTimeP99Ms{0.0f};   ///< 99º percentil (0 = indisponível)
         QString graphicsApi;
-        bool    hookActive{false};  ///< true quando FPS vem do hook LD_PRELOAD
+        bool    hookActive{false};  ///< true quando a captura está ativa (hook LD_PRELOAD ou PresentMon/ETW)
+        qint64  processId{0};
+        QString processName;        ///< executável que apresenta (Windows)
+        QString presentMode;        ///< modo de apresentação (Windows/PresentMon)
+        QString source;             ///< "PresentMon/ETW", "LD_PRELOAD hook", "XCB Present"
+        QString statusText;         ///< motivo quando a captura está indisponível
+        QString selectionReason;    ///< por que o processo foi escolhido (Windows): "tela cheia", ...
     };
 
     explicit FrameMetricsService(QObject* parent = nullptr);
     ~FrameMetricsService() override;
 
+    /// Inicia a medição. Com backend de plataforma (Windows) pid pode ser 0 = alvo automático
+    /// (janela em primeiro plano / processo que mais apresenta). No Linux exige o PID do jogo.
     void start(qint64 pid);
     void addPid(qint64 pid);   ///< adiciona janelas de um PID extra sem resetar estado
     void stop();
+
+    /// true quando há backend de plataforma (Windows/PresentMon): permite captura contínua
+    /// em segundo plano, independente de jogo detectado. Não inicia a sessão.
+    [[nodiscard]] bool hasPlatformBackend();
+
+    /// Relê fps/allowlist, fps/denylist e fps/gpuThresholdPercent (QSettings) e aplica no
+    /// backend de plataforma. Chamado ao criar o backend e ao salvar as configurações.
+    void reloadTargetPolicy();
+
+    /// Intervalo de amostragem (ms) do FPS/frametime. Windows: frequência de leitura
+    /// da janela deslizante do PresentMon (a janela de cálculo continua em ~1 s).
+    /// Linux: duração da janela de contagem de frames (FPS normalizado pelo tempo real).
+    void setSampleIntervalMs(int intervalMs);
+    /// Troca o processo alvo sem reiniciar a sessão (0 = automático). Só com backend.
+    void setTargetProcess(qint64 pid);
 
     [[nodiscard]] bool         isRunning()      const;
     [[nodiscard]] qint64       trackedPid()     const;
@@ -64,7 +101,8 @@ public:
                            qintptr*          result) override;
 
 signals:
-    void metricsChanged();
+    void metricsChanged();   ///< valores relevantes mudaram (UI)
+    void sampled();          ///< a cada amostra (~1 s), mudando ou não (snapshot / segundo plano)
 
 private slots:
     void onFpsTick();   // a cada 1 s: publica fps, zera contador
@@ -72,6 +110,14 @@ private slots:
 
 private:
     [[nodiscard]] QString detectApi(qint64 pid) const;
+
+    // ── Backend de plataforma (Windows: PresentMon) ──────────────────────────
+    bool ensurePlatformBackend();   ///< cria/inicia; false = plataforma sem backend
+    void pollPlatformBackend();     ///< publica a amostra mais recente
+    std::unique_ptr<ny::infra::common::frame::IFrameMetricsBackend> m_backend;
+    bool    m_backendChecked{false};
+    int     m_backendRetryTicks{0};
+    QString m_lastBackendStatus;
 
     // ── Hook LD_PRELOAD (mecanismo 1) ────────────────────────────────────────
     bool tryOpenHook();       ///< tenta abrir /tmp/.ny_fps_hook para o PID atual
@@ -84,7 +130,8 @@ private:
     void unregisterAll();
 
     // ── Timers ──────────────────────────────────────────────────────────────
-    QTimer m_fpsTimer;   ///< 1 segundo
+    QTimer m_fpsTimer;   ///< intervalo de amostragem (padrão 1 s)
+    QElapsedTimer m_tickClock;   ///< tempo real entre ticks (FPS no Linux)
     QTimer m_pollTimer;  ///< 2 segundos
 
     // ── Estado geral ─────────────────────────────────────────────────────────

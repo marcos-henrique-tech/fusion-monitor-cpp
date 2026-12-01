@@ -239,9 +239,9 @@ CpuPanel::CpuPanel(QWidget* parent)
     pwrLayout->setContentsMargins(10, 8, 10, 8);
     pwrLayout->setSpacing(3);
 
-    auto* pwrTitle = new QLabel("SYSTEM POWER");
+    auto* pwrTitle = new QLabel("CPU POWER");
     pwrTitle->setObjectName("metricTitle");
-    m_powerLabel = new QLabel("— %");
+    m_powerLabel = new QLabel("—");
     m_powerLabel->setObjectName("infoCardValueBig");
 
     pwrLayout->addWidget(pwrTitle);
@@ -266,8 +266,9 @@ void CpuPanel::updateData(
     const float tempVal = parseFirstFloat(cpu.temperature, 0.0f);
     m_gauge->setPrimaryTitle("TEMPERATURE");
     m_gauge->setPrimaryValue(tempVal > 0.0f
-        ? QString::number(tempVal, 'f', 1) + "\u00B0C"
-        : "—");
+        ? QString::number(tempVal, 'f', 1) + QString::fromUtf8("\u00B0C")
+        : QStringLiteral("sem\nsensor"));
+    m_gauge->setToolTip(cpu.temperatureHint);
 
     // Secondary: frequency
     const float freqMHz = parseFirstFloat(cpu.frequency, 0.0f);
@@ -295,8 +296,11 @@ void CpuPanel::updateData(
     // RAM card: multi-line
     m_ramLabel->setText(mem.total + "\n" + mem.available + "\n" + mem.usage);
 
-    // System Power card: potência total do sistema não disponível no backend atual
-    m_powerLabel->setText("\u2014");  // — (em dash), indica indisponível
+    // CPU Power card: consumo do pacote (RAPL via driver/LHM); "—" quando indisponível
+    const bool powerAvailable = !cpu.power.isEmpty()
+        && cpu.power.compare(QStringLiteral("Indisponivel"), Qt::CaseInsensitive) != 0
+        && cpu.power.compare(QStringLiteral("Indisponível"), Qt::CaseInsensitive) != 0;
+    m_powerLabel->setText(powerAvailable ? cpu.power : QStringLiteral("\u2014"));
 }
 
 int CpuPanel::gaugeContainerHeightHint() const {

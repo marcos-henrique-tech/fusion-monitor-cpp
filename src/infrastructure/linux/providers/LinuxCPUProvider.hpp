@@ -15,6 +15,7 @@
 #include "linux/sensors/cpu/LinuxCpuFrequencySensor.hpp"
 #include "linux/sensors/cpu/LinuxCpuUsageSensor.hpp"
 #include "linux/sensors/cpu/LinuxCpuTemperatureSensor.hpp"
+#include "linux/readers/LinuxRaplPowerReader.hpp"
 
 #include <memory>
 
@@ -37,6 +38,7 @@ namespace ny::infra::linux {
         std::unique_ptr<ny::infra::common::ICpuFrequencySensor> m_frequencySensor;
         std::unique_ptr<ny::infra::common::ICpuUsageSensor> m_usageSensor;
         std::unique_ptr<ny::infra::common::ICpuTemperatureSensor> m_temperatureSensor;
+        ny::infra::linux::reader::LinuxRaplPowerReader m_raplReader;
     };
 
 } // namespace ny::infra::linux

@@ -30,11 +30,27 @@ namespace ny::infra::windows::sensor {
         }
 
         const auto [coreCount, threadCount] = topoOpt.value();
+        (void)coreCount;
 
-        // ============================================================
-        // 1) PRIORIDADE: THERMGUARD
-        // ============================================================
+        reader::ProcessorPowerReader powerReader;
+        if (m_baseFrequencyMHz <= 0.0) {
+            // Frequência nominal (base), ex.: 2601 MHz no Xeon E5-2690 v3.
+            m_baseFrequencyMHz = powerReader.read().maxMHz;
+        }
 
+        // ------------------------------------------------------------
+        // 1) PDH: frequência ATUAL por processador lógico (inclui turbo)
+        //    % Processor Performance x Processor Frequency
+        // ------------------------------------------------------------
+        if (const auto pdhSample = m_pdhReader.read(m_baseFrequencyMHz); pdhSample.has_value()) {
+            m_perThreadFrequencies = pdhSample->perLogicalMHz;
+            m_averageFrequency = pdhSample->averageMHz;
+            return;
+        }
+
+        // ------------------------------------------------------------
+        // 2) Driver ThermGuard (se instalado): valor único para o pacote
+        // ------------------------------------------------------------
         reader::ThermGuardCpuReader tgReader;
         auto tgDataOpt = tgReader.readCpuInfo();
 
@@ -49,11 +65,10 @@ namespace ny::infra::windows::sensor {
             return;
         }
 
-        // ============================================================
-        // 2) FALLBACK: ProcessorPowerReader
-        // ============================================================
-
-        reader::ProcessorPowerReader powerReader;
+        // ------------------------------------------------------------
+        // 3) Fallback: CallNtPowerInformation (em muitas CPUs reporta
+        //    apenas a frequência base)
+        // ------------------------------------------------------------
         const auto sample = powerReader.read();
 
         if (sample.currentMHz <= 0.0) {
@@ -65,7 +80,6 @@ namespace ny::infra::windows::sensor {
         m_perThreadFrequencies.assign(threadCount, sample.currentMHz);
         m_averageFrequency = sample.currentMHz;
     }
-
 
     double WindowsCpuFrequencySensor::readAverageFrequencyMHz() const
     {

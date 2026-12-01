@@ -195,10 +195,14 @@ KnownGamesCatalog buildKnownGamesCatalog() {
         addGameDirectoriesFromRoot(roots, names, rootPath);
     }
 
+#ifndef Q_OS_WIN
+    // No Windows, ApplicationsLocation é o menu Iniciar: cada pasta ("Blender",
+    // "Visual Studio Code"...) virava nome de "jogo instalado".
     const QStringList appDirs = QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation);
     for (const QString& appDir : appDirs) {
         addGameDirectoriesFromRoot(roots, names, appDir);
     }
+#endif
 
     KnownGamesCatalog catalog;
     catalog.installRoots = roots.values();
@@ -305,7 +309,14 @@ std::optional<ActiveWindowInfo> detectActiveWindowInfo() {
         MONITORINFO monitorInfo{};
         monitorInfo.cbSize = sizeof(MONITORINFO);
         if (GetMonitorInfoW(monitor, &monitorInfo)) {
-            info.fullscreen = windowRect.left <= monitorInfo.rcMonitor.left
+            // Janela maximizada com barra de título passa uns pixels da borda do monitor
+            // (e cobre tudo quando a barra de tarefas está em outro monitor/oculta): não é
+            // tela cheia, senão qualquer app maximizado (Blender, IDE...) vira "jogo".
+            const LONG style = GetWindowLongW(foregroundWindow, GWL_STYLE);
+            const bool maximizedWithCaption = IsZoomed(foregroundWindow)
+                && (style & WS_CAPTION) == WS_CAPTION;
+            info.fullscreen = !maximizedWithCaption
+                && windowRect.left <= monitorInfo.rcMonitor.left
                 && windowRect.top <= monitorInfo.rcMonitor.top
                 && windowRect.right >= monitorInfo.rcMonitor.right
                 && windowRect.bottom >= monitorInfo.rcMonitor.bottom;
@@ -352,6 +363,10 @@ int heuristicScore(const QString& processName, const QString& executablePath, co
         QStringLiteral("chrome"),
         QStringLiteral("chromium"),
         QStringLiteral("firefox"),
+        QStringLiteral("msedge"),
+        QStringLiteral("opera"),
+        QStringLiteral("brave"),
+        QStringLiteral("devenv"),
         QStringLiteral("code"),
         QStringLiteral("clion"),
         QStringLiteral("jetbrains"),
@@ -407,10 +422,15 @@ int heuristicScore(const QString& processName, const QString& executablePath, co
         score += 3;
     }
 
+#ifndef Q_OS_WIN
+    // Fora do Windows um .exe indica jogo via Wine/Proton. No Windows todo processo é
+    // .exe, então esse bônus (somado ao do sufixo abaixo) fazia qualquer app atingir o
+    // limiar e virar "jogo" (devenv, msedge...).
     if (processName.endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive)
         || executablePath.endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive)) {
         score += 4;
     }
+#endif
 
     if (processName.endsWith(QStringLiteral(".x86_64"), Qt::CaseInsensitive)
         || executablePath.endsWith(QStringLiteral(".x86_64"), Qt::CaseInsensitive)) {
@@ -437,12 +457,14 @@ int heuristicScore(const QString& processName, const QString& executablePath, co
         score += 1;
     }
 
+#ifndef Q_OS_WIN
     const QFileInfo executableInfo(executablePath);
     if (!executableInfo.suffix().isEmpty()
         && executableInfo.suffix().compare(QStringLiteral("so"), Qt::CaseInsensitive) != 0
         && executableInfo.suffix().compare(QStringLiteral("bin"), Qt::CaseInsensitive) != 0) {
         score += 1;
     }
+#endif
 
     return score;
 }
@@ -463,6 +485,30 @@ void considerCandidate(
     const KnownGamesCatalog& catalog,
     const float gpuUsagePercent
 ) {
+    // Launchers, web helpers e processos auxiliares ficam na pasta de instalação dos
+    // launchers e casavam com o catálogo de jogos instalados (ex.: UplayWebCore.exe),
+    // virando "jogo" falso e roubando o alvo do FPS. Nunca são candidatos.
+    static const QStringList neverGame = {
+        QStringLiteral("uplaywebcore"), QStringLiteral("upc"), QStringLiteral("ubisoftconnect"),
+        QStringLiteral("ubisoftgamelauncher"), QStringLiteral("steam"), QStringLiteral("steamwebhelper"),
+        QStringLiteral("steamservice"), QStringLiteral("epicgameslauncher"), QStringLiteral("epicwebhelper"),
+        QStringLiteral("epiconlineservices"), QStringLiteral("galaxyclient"), QStringLiteral("galaxyclienthelper"),
+        QStringLiteral("battle.net"), QStringLiteral("agent"), QStringLiteral("eadesktop"),
+        QStringLiteral("eabackgroundservice"), QStringLiteral("origin"), QStringLiteral("originwebhelperservice"),
+        QStringLiteral("easteamproxy"), QStringLiteral("unitycrashhandler64"), QStringLiteral("unitycrashhandler32"),
+        QStringLiteral("crashreportclient"), QStringLiteral("crashpad_handler"), QStringLiteral("msedgewebview2"),
+        QStringLiteral("cefsharp.browsersubprocess"), QStringLiteral("qtwebengineprocess"),
+    };
+    {
+        QString baseName = processName.toLower();
+        if (baseName.endsWith(QStringLiteral(".exe"))) {
+            baseName.chop(4);
+        }
+        if (neverGame.contains(baseName)) {
+            return;
+        }
+    }
+
     int score = heuristicScore(processName, executablePath, cmdline, rssKb);
     const bool installedMatch = matchesInstalledGame(processName, executablePath, catalog);
     const bool activeMatch = activeWindowInfo.has_value() && activeWindowInfo->processId == pid;

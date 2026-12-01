@@ -18,6 +18,7 @@
 
 #include <vector>
 #include "common/cpu/ICpuFrequencySensor.hpp"
+#include "windows/readers/cpu/PdhProcessorFrequencyReader.hpp"
 
 namespace ny::infra::windows::sensor {
 
@@ -34,6 +35,11 @@ namespace ny::infra::windows::sensor {
     private:
         double m_averageFrequency{ 0.0 };
         std::vector<double> m_perThreadFrequencies;
+
+        /// Frequência atual por processador lógico (PDH, tempo real).
+        ny::infra::windows::reader::PdhProcessorFrequencyReader m_pdhReader;
+        /// Frequência base/nominal (CallNtPowerInformation MaxMhz).
+        double m_baseFrequencyMHz{ 0.0 };
     };
 
 }

@@ -1,0 +1,286 @@
+/**
+ * @file AppShell.cpp
+ * @author Marcos Henrique
+ * @date 29/11/2026
+ */
+#include "AppShell.hpp"
+#include "SingleInstance.hpp"
+
+#include <QApplication>
+#include <QAction>
+#include <QDateTime>
+#include <QDebug>
+#include <QFile>
+#include <QGuiApplication>
+#include <QMenu>
+#include <QSessionManager>
+#include <QSettings>
+#include <QStyle>
+#include <QSystemTrayIcon>
+
+#if defined(Q_OS_WIN)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+#include "AppIcons.hpp"
+#include "MonitorRuntime.hpp"
+#include "qt/MainWindow.hpp"
+#include "qt/MobilePairingDialog.hpp"
+#include "remote/PairingManager.hpp"
+#include "remote/PairingQr.hpp"
+#include "services/OverlayRuntimeController.hpp"
+
+namespace ny::ui::app {
+
+namespace {
+
+/// Se existe um console só deste processo (ex.: --console), ele fica na barra de
+/// tarefas e, se fechado, mata o app. Ele some junto com a janela principal quando
+/// o app vai para a bandeja e volta quando a janela é reaberta. Console de um
+/// terminal (compartilhado com o shell) não é tocado.
+void setOwnConsoleVisible(bool visible) {
+#if defined(Q_OS_WIN)
+    static bool hiddenByUs = false;
+    const HWND console = GetConsoleWindow();
+    DWORD processes[2]{};
+    if (console == nullptr || GetConsoleProcessList(processes, 2) != 1) {
+        return;
+    }
+    if (!visible && IsWindowVisible(console)) {
+        ShowWindow(console, SW_HIDE);
+        hiddenByUs = true;
+    } else if (visible && hiddenByUs) {
+        ShowWindow(console, SW_SHOWNOACTIVATE);
+        hiddenByUs = false;
+    }
+#else
+    Q_UNUSED(visible);
+#endif
+}
+
+} // namespace
+
+AppShell::AppShell(const LaunchOptions& options, QObject* parent)
+    : QObject(parent)
+    , m_options(options)
+{
+    QApplication::setQuitOnLastWindowClosed(false);   // quem decide sair é o AppShell
+    // Logo FM+ (janela/barra de tarefas/bandeja) conforme o tema da barra de tarefas.
+    m_themeWatcher = new ShellThemeWatcher(this);
+    QApplication::setWindowIcon(AppIcons::appIcon(m_themeWatcher->current()));
+    connect(m_themeWatcher, &ShellThemeWatcher::themeChanged, this, &AppShell::applyIcons);
+    applyTheme();
+
+    m_runtime = std::make_unique<MonitorRuntime>();
+    connect(m_runtime.get(), &MonitorRuntime::frameMetricsUpdated, this, &AppShell::updateTrayToolTip);
+    connect(m_runtime.get(), &MonitorRuntime::captureStateChanged, this, &AppShell::updateTrayToolTip);
+
+    // Servidor LAN do app mobile: sobe junto com o runtime (inclusive --background/--headless).
+    m_mobile = std::make_unique<ny::ui::remote::MobileServer>(*m_runtime, m_options.mobile);
+    m_mobile->startIfEnabled();
+
+    if (!m_options.headless && QSystemTrayIcon::isSystemTrayAvailable()) {
+        setupTray();
+    }
+
+    // Logoff/desligamento e o fim do event loop não podem cair no hide-on-close.
+    connect(qApp, &QGuiApplication::commitDataRequest, this, [this](QSessionManager&) {
+        quit();
+    }, Qt::DirectConnection);
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this]() {
+        if (m_window) {
+            m_window->setQuitting(true);
+        }
+    });
+
+    const bool startHidden = m_options.background || m_options.headless;
+    if (!startHidden) {
+        showMainWindow();
+    } else if (m_tray) {
+        qInfo().noquote() << "[App] modo em segundo plano: captura ativa, janela disponível pela bandeja";
+    } else {
+        qInfo().noquote() << "[App] modo headless: captura ativa sem janela; encerre com --quit";
+    }
+}
+
+AppShell::~AppShell() {
+    // Visões primeiro; depois o servidor mobile (avisa os clientes); o runtime (e a
+    // sessão ETW) por último.
+    m_mobileDialog.reset();
+    m_window.reset();
+    delete m_tray;
+    m_tray = nullptr;
+    m_trayMenu.reset();
+    m_mobile.reset();
+    m_runtime.reset();
+}
+
+void AppShell::applyTheme() {
+    QFile file(QStringLiteral(":/styles/theme.qss"));
+    if (file.open(QFile::ReadOnly | QFile::Text)) {
+        qApp->setStyleSheet(QString::fromUtf8(file.readAll()));
+    } else {
+        qWarning().noquote() << "[App] não foi possível carregar o tema :/styles/theme.qss";
+    }
+}
+
+void AppShell::setupTray() {
+    m_trayMenu = std::make_unique<QMenu>();
+    QAction* openAction = m_trayMenu->addAction(QStringLiteral("Abrir NyFusion Monitor"));
+    connect(openAction, &QAction::triggered, this, &AppShell::showMainWindow);
+    QAction* mobileAction = m_trayMenu->addAction(QStringLiteral("Conectar celular…"));
+    connect(mobileAction, &QAction::triggered, this, &AppShell::showMobilePairing);
+    m_trayMenu->addSeparator();
+    QAction* quitAction = m_trayMenu->addAction(QStringLiteral("Sair"));
+    connect(quitAction, &QAction::triggered, this, &AppShell::quit);
+
+    // Sem ícone o QSystemTrayIcon não aparece ("setVisible: No Icon set") e o X esconderia
+    // a janela sem ter onde reabrir. Se a logo FM+ faltar nos recursos, usa um ícone padrão.
+    QIcon trayIcon = QApplication::windowIcon();
+    if (trayIcon.isNull()) {
+        qWarning().noquote() << "[App] logo FM+ ausente nos recursos; usando ícone padrão na bandeja";
+        trayIcon = QApplication::style()->standardIcon(QStyle::SP_ComputerIcon);
+    }
+    m_tray = new QSystemTrayIcon(trayIcon, this);
+    m_tray->setContextMenu(m_trayMenu.get());
+    connect(m_tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
+        if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) {
+            showMainWindow();
+        }
+    });
+    updateTrayToolTip();
+    m_tray->show();
+    qInfo().noquote() << "[App] ícone na bandeja ativo";
+}
+
+void AppShell::updateTrayToolTip() {
+    if (!m_tray) {
+        return;
+    }
+    const auto state = m_runtime->capture().currentState();
+    QString text = QStringLiteral("NyFusion Monitor");
+    if (state.fpsHookActive && !state.frameProcessName.isEmpty() && state.fps > 0.0f) {
+        text += QStringLiteral("\n%1  •  %2 FPS")
+                    .arg(state.frameProcessName, QString::number(state.fps, 'f', 0));
+    } else if (!state.fpsStatusText.isEmpty()) {
+        text += QStringLiteral("\n") + state.fpsStatusText;
+    } else {
+        text += QStringLiteral("\nCaptura em segundo plano ativa");
+    }
+    text = text.left(120);   // limite do tooltip da bandeja no Windows
+    if (text != m_trayToolTip) {
+        m_trayToolTip = text;
+        m_tray->setToolTip(text);
+    }
+}
+
+void AppShell::showMainWindow() {
+    if (!m_window) {
+        m_window = std::make_unique<ny::ui::qt::MainWindow>(*m_runtime);
+        // Com bandeja: fechar/minimizar esconde. Sem bandeja, o X encerra o app.
+        m_window->setHideOnMinimize(m_tray != nullptr);
+        m_window->setHideOnClose(m_tray != nullptr);
+        connect(m_window.get(), &ny::ui::qt::MainWindow::quitRequested, this, &AppShell::quit);
+        connect(m_window.get(), &ny::ui::qt::MainWindow::mobileRequested, this, &AppShell::showMobilePairing);
+        connect(m_window.get(), &ny::ui::qt::MainWindow::hiddenToTray, this, &AppShell::showCloseToTrayHintOnce);
+        connect(m_window.get(), &ny::ui::qt::MainWindow::hiddenToTray, this, []() { setOwnConsoleVisible(false); });
+        m_window->setWindowIcon(QApplication::windowIcon());
+        qInfo().noquote() << "[App] janela principal criada";
+    }
+    setOwnConsoleVisible(true);
+    m_window->showNormal();
+    m_window->raise();
+    m_window->activateWindow();
+}
+
+void AppShell::applyIcons() {
+    const QIcon icon = AppIcons::appIcon(m_themeWatcher->current());
+    if (icon.isNull()) {
+        return;   // recursos ausentes: mantém os ícones atuais (a bandeja não pode ficar sem ícone)
+    }
+    QApplication::setWindowIcon(icon);
+    if (m_tray) {
+        m_tray->setIcon(icon);
+    }
+    if (m_window) {
+        m_window->setWindowIcon(icon);
+    }
+    qInfo().noquote() << "[App] tema da barra de tarefas mudou; ícones atualizados";
+}
+
+void AppShell::showMobilePairing() {
+    if (!m_mobileDialog) {
+        m_mobileDialog = std::make_unique<ny::ui::qt::MobilePairingDialog>(*m_mobile);
+        m_mobileDialog->setWindowIcon(QApplication::windowIcon());
+    }
+    m_mobileDialog->show();
+    m_mobileDialog->raise();
+    m_mobileDialog->activateWindow();
+}
+
+QString AppShell::handleCommand(const QString& command) {
+    qInfo().noquote() << "[App] comando de outra instância:" << command;
+    if (command == QLatin1String("status")) {
+#if defined(Q_OS_WIN)
+        return ny::ui::app::SingleInstance::isProcessElevated()
+            ? QStringLiteral("elevated=1")
+            : QStringLiteral("elevated=0");
+#else
+        return QStringLiteral("elevated=0");
+#endif
+    } else if (command == QLatin1String("show")) {
+        showMainWindow();
+    } else if (command == QLatin1String("quit")) {
+        quit();
+    } else if (command == QLatin1String("pair")) {
+        // Pareamento pelo terminal (--pair), útil em --background/--headless.
+        if (!m_mobile->isRunning()) {
+            return QStringLiteral("Servidor mobile parado: %1").arg(m_mobile->statusText());
+        }
+        auto& pairing = m_mobile->pairing();
+        if (!pairing.isWindowOpen()) {
+            pairing.openWindow();
+        }
+        const qint64 secs = QDateTime::currentDateTimeUtc().secsTo(pairing.windowExpiresAt());
+        const QString payload = m_mobile->pairingQrPayload();
+        QString text;
+        text += QStringLiteral("Pareamento aberto por %1 s (uso único).\n").arg(secs);
+        text += QStringLiteral("PIN: %1\n").arg(pairing.pin());
+        text += QStringLiteral("Endereços:\n  ") + m_mobile->urls().join(QStringLiteral("\n  ")) + QLatin1Char('\n');
+        text += QStringLiteral("QR (escaneie no app):\n") + ny::ui::remote::qr::toAscii(payload);
+        text += QStringLiteral("QR payload: ") + payload;
+        return text;
+    }
+    // "background": já estamos rodando; nada a fazer.
+    return {};
+}
+
+void AppShell::quit() {
+    if (m_window) {
+        m_window->setQuitting(true);
+    }
+    qInfo().noquote() << "[App] encerrando (parando captura e sessão ETW)";
+    QCoreApplication::quit();
+}
+
+void AppShell::showCloseToTrayHintOnce() {
+    if (!m_tray) {
+        return;
+    }
+    QSettings settings(QStringLiteral("Nyfari"), QStringLiteral("NyFusionMonitor"));
+    const QString key = QStringLiteral("ui/closeToTrayHintShown");
+    if (settings.value(key, false).toBool()) {
+        return;
+    }
+    settings.setValue(key, true);
+    m_tray->showMessage(
+        QStringLiteral("NyFusion Monitor"),
+        QStringLiteral("O NyFusion Monitor continua rodando na bandeja. Clique no ícone para reabrir."),
+        QSystemTrayIcon::Information,
+        4000);
+}
+
+} // namespace ny::ui::app

@@ -15,18 +15,23 @@
   * @file WindowsCPUProvider.cpp
   */
 
-#include "WindowsCPUProvider.hpp"
+#include "WindowsCpuProvider.hpp"
 
 #include <algorithm>
 
 namespace ny::infra::windows {
 
     WindowsCPUProvider::WindowsCPUProvider()
+        : WindowsCPUProvider(std::make_shared<ny::infra::windows::lowlevel::CpuLowLevelService>()) {
+    }
+
+    WindowsCPUProvider::WindowsCPUProvider(std::shared_ptr<ny::infra::windows::lowlevel::CpuLowLevelService> lowLevel)
         : WindowsCPUProvider(
             std::make_unique<ny::infra::windows::sensor::WindowsCpuInfoSensor>(),
             std::make_unique<ny::infra::windows::sensor::WindowsCpuFrequencySensor>(),
             std::make_unique<ny::infra::windows::sensor::WindowsCpuUsageSensor>(),
-            std::make_unique<ny::infra::windows::sensor::WindowsCpuTemperatureSensor>()
+            std::make_unique<ny::infra::windows::sensor::WindowsCpuTemperatureSensor>(lowLevel),
+            lowLevel
         ) {
     }
 
@@ -34,12 +39,14 @@ namespace ny::infra::windows {
         std::unique_ptr<ny::infra::windows::sensor::WindowsCpuInfoSensor> infoSensor,
         std::unique_ptr<ny::infra::common::ICpuFrequencySensor> frequencySensor,
         std::unique_ptr<ny::infra::common::ICpuUsageSensor> usageSensor,
-        std::unique_ptr<ny::infra::common::ICpuTemperatureSensor> temperatureSensor
+        std::unique_ptr<ny::infra::common::ICpuTemperatureSensor> temperatureSensor,
+        std::shared_ptr<ny::infra::windows::lowlevel::CpuLowLevelService> lowLevel
     )
         : m_infoSensor(std::move(infoSensor))
         , m_frequencySensor(std::move(frequencySensor))
         , m_usageSensor(std::move(usageSensor))
-        , m_temperatureSensor(std::move(temperatureSensor)) {
+        , m_temperatureSensor(std::move(temperatureSensor))
+        , m_lowLevel(std::move(lowLevel)) {
     }
 
     ny::domain::hardware::CPUInfo WindowsCPUProvider::collect()
@@ -51,6 +58,9 @@ namespace ny::infra::windows {
         m_infoSensor->update();
         m_frequencySensor->update();
         m_usageSensor->update();
+        if (m_lowLevel) {
+            m_lowLevel->update(); // antes do sensor de temperatura, que lê a mesma amostra
+        }
         m_temperatureSensor->update();
 
         info.name = m_infoSensor->readName();
@@ -60,6 +70,29 @@ namespace ny::infra::windows {
         info.averageFrequencyMHz = m_frequencySensor->readAverageFrequencyMHz();
         info.usagePercent = m_usageSensor->readTotalUsagePercent();
         info.powerWatts = std::nullopt;
+        info.coreTemperaturesCelsius = m_temperatureSensor->readPerCoreTemperatureCelsius();
+
+        if (m_lowLevel) {
+            const auto sample = m_lowLevel->sample();
+            info.powerWatts = sample.packagePowerWatts;
+            info.dramPowerWatts = sample.dramPowerWatts;
+            info.packageTemperatureCelsius = sample.packageTemperatureCelsius;
+            if (!sample.coreTemperaturesCelsius.empty()) {
+                info.coreTemperaturesCelsius = sample.coreTemperaturesCelsius;
+            }
+            info.fans = sample.fans;
+            info.sensorSource = m_lowLevel->source();
+        }
+
+        if (info.temperatureCelsius > 0.0 && !info.packageTemperatureCelsius) {
+            info.packageTemperatureCelsius = info.temperatureCelsius;
+        }
+        if (m_temperatureSensor) {
+            const auto src = m_temperatureSensor->source();
+            if (!src.empty()) {
+                info.sensorSource = src;
+            }
+        }
 
         const auto frequencies = m_frequencySensor->readPerThreadFrequencyMHz();
         const auto usage = m_usageSensor->readPerThreadUsagePercent();

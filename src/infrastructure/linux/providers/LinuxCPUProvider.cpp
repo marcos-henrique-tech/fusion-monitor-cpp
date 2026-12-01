@@ -47,7 +47,14 @@ namespace ny::infra::linux {
         info.temperatureCelsius = m_temperatureSensor->readAverageTemperatureCelsius();
         info.averageFrequencyMHz = m_frequencySensor->readAverageFrequencyMHz();
         info.usagePercent = m_usageSensor->readTotalUsagePercent();
-        info.powerWatts = std::nullopt;
+        info.powerWatts = m_raplReader.readPackageWatts(); // RAPL (requer root)
+        info.coreTemperaturesCelsius = m_temperatureSensor->readPerCoreTemperatureCelsius();
+        if (info.temperatureCelsius > 0.0) {
+            info.packageTemperatureCelsius = info.temperatureCelsius;
+        }
+        if (info.powerWatts.has_value()) {
+            info.sensorSource = "hwmon + RAPL (powercap)";
+        }
 
         const auto frequencies = m_frequencySensor->readPerThreadFrequencyMHz();
         const auto usage = m_usageSensor->readPerThreadUsagePercent();

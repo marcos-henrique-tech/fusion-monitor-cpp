@@ -163,7 +163,7 @@ GpuPanel::GpuPanel(QWidget* parent)
 
     m_fanRpmTitleLabel = new QLabel("");
     m_fanRpmTitleLabel->setFixedHeight(0);
-    m_fanRpmValueLabel = new QLabel("—");
+    m_fanRpmValueLabel = new QLabel("HOTSPOT —");
     m_fanRpmValueLabel->setObjectName("metricValue");
     m_fanRpmValueLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
 
@@ -189,7 +189,7 @@ GpuPanel::GpuPanel(QWidget* parent)
 
     m_memFreqTitleLabel = new QLabel("");
     m_memFreqTitleLabel->setFixedHeight(0);
-    m_memFreqValueLabel = new QLabel("Indisponível");
+    m_memFreqValueLabel = new QLabel("\u2014 mV \u00B7 \u2014 W");
     m_memFreqValueLabel->setObjectName("metricValue");
     m_memFreqValueLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
 
@@ -301,17 +301,25 @@ void GpuPanel::updateData(const ny::ui::viewmodels::DashboardViewModel::GpuViewD
         : "—");
     m_gauge->setSecondaryUnit("MHz");
 
-    // Left metrics: FAN % + FAN RPM
-    // Se indisponível ou vazio, exibir "0 %" / "0 RPM" (fan pode estar parada)
-    const bool fanAvailable = !gpu.fanRpm.isEmpty()
-        && gpu.fanRpm.compare(QStringLiteral("Indisponivel"), Qt::CaseInsensitive) != 0
-        && gpu.fanRpm.compare(QStringLiteral("Indisponível"), Qt::CaseInsensitive) != 0;
-    m_fanValueLabel->setText(fanAvailable ? gpu.fanRpm : QStringLiteral("0 %"));
-    m_fanRpmValueLabel->setText(fanAvailable ? gpu.fanRpm : QStringLiteral("0 RPM"));
+    const auto isAvailable = [](const QString& s) {
+        return !s.isEmpty()
+            && s.compare(QStringLiteral("Indisponivel"), Qt::CaseInsensitive) != 0
+            && s.compare(QStringLiteral("Indisponível"), Qt::CaseInsensitive) != 0;
+    };
 
-    // Right metrics: MEMORY (vram) + MEM FREQ (indisponível no backend)
+    // Left metrics: FAN (RPM) + HOTSPOT
+    // Fan indisponível: "0 RPM" (fan pode estar parada / zero-RPM)
+    m_fanValueLabel->setText(isAvailable(gpu.fanRpm) ? gpu.fanRpm : QStringLiteral("0 RPM"));
+    const float hotspotVal = parseFirstFloat(gpu.hotspot, 0.0f);
+    m_fanRpmValueLabel->setText(hotspotVal > 0.0f
+        ? QStringLiteral("HOTSPOT ") + QString::number(hotspotVal, 'f', 1) + "\u00B0C"
+        : QStringLiteral("HOTSPOT \u2014"));
+
+    // Right metrics: MEMORY (vram usada) + voltagem do núcleo · consumo
     m_memValueLabel->setText(gpu.vramUsed);
-    m_memFreqValueLabel->setText(QStringLiteral("Indisponível"));
+    const QString volt = isAvailable(gpu.voltage) ? gpu.voltage : QStringLiteral("\u2014 mV");
+    const QString pwr = isAvailable(gpu.power) ? gpu.power : QStringLiteral("\u2014 W");
+    m_memFreqValueLabel->setText(volt + QStringLiteral(" \u00B7 ") + pwr);
 
     m_pwrValueLabel->setText(gpu.power);  // stored but not displayed in layout
 

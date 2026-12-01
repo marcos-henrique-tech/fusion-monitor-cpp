@@ -18,6 +18,7 @@
 #include <iomanip>
 #include <sstream>
 #include <filesystem>
+#include <system_error>
 #include <windows.h>
 
 namespace ny::log {
@@ -25,6 +26,7 @@ namespace ny::log {
     static std::mutex g_mutex;
     static std::ofstream g_ofs;
     static std::string g_path;
+    static constexpr std::uintmax_t kMaxLogBytes = 5ull * 1024 * 1024;
 
     static std::string nowIso() {
         using namespace std::chrono;
@@ -49,15 +51,29 @@ namespace ny::log {
 
     void Logger::init(const std::string& logFilePath) {
         std::lock_guard<std::mutex> lk(g_mutex);
-        if (!g_ofs.is_open() && !logFilePath.empty()) {
-            g_path = logFilePath;
-            try {
-                std::filesystem::create_directories(std::filesystem::path(g_path).parent_path());
-                g_ofs.open(g_path, std::ios::app);
+        if (g_ofs.is_open() || logFilePath.empty()) {
+            return;
+        }
+        try {
+            const auto path = std::filesystem::path(logFilePath);
+            std::filesystem::create_directories(path.parent_path());
+            if (std::filesystem::exists(path)) {
+                std::error_code ec;
+                const auto size = std::filesystem::file_size(path, ec);
+                if (!ec && size >= kMaxLogBytes) {
+                    auto bak = path;
+                    bak += ".1";
+                    std::filesystem::remove(bak, ec);
+                    std::filesystem::rename(path, bak, ec);
+                }
             }
-            catch (...) {
-                g_path.clear();
+            g_ofs.open(path, std::ios::app);
+            if (g_ofs.is_open()) {
+                g_path = logFilePath;
             }
+        }
+        catch (...) {
+            g_path.clear();
         }
     }
 

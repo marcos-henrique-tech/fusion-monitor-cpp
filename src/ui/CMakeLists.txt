@@ -1,8 +1,16 @@
-find_package(Qt6 COMPONENTS Core Widgets Concurrent REQUIRED)
-
-qt6_add_resources(ny_ui "resources.qrc")
+find_package(Qt6 COMPONENTS Core Widgets Concurrent Network REQUIRED)
 
 add_library(ny_ui STATIC
+        # Runtime do processo (independe da janela): coleta, captura, bandeja, instância única
+        app/MonitorRuntime.cpp
+        app/MonitorRuntime.hpp
+        app/AppShell.cpp
+        app/AppShell.hpp
+        app/SingleInstance.cpp
+        app/SingleInstance.hpp
+        app/AppIcons.cpp
+        app/AppIcons.hpp
+
         # Services & ViewModel (backend bridge)
         services/HardwareBackendService.cpp
         services/HardwareBackendService.hpp
@@ -10,6 +18,8 @@ add_library(ny_ui STATIC
         services/GameDetectionService.hpp
         services/FrameMetricsService.cpp
         services/FrameMetricsService.hpp
+        services/FpsTargetSettings.cpp
+        services/FpsTargetSettings.hpp
         services/OverlayRuntimeController.cpp
         services/OverlayRuntimeController.hpp
         viewmodels/DashboardViewModel.cpp
@@ -46,7 +56,39 @@ add_library(ny_ui STATIC
         qt/OverlayWindow.hpp
         qt/MainWindow.cpp
         qt/MainWindow.hpp
+        qt/MobilePairingDialog.cpp
+        qt/MobilePairingDialog.hpp
+
+        # Servidor LAN do app mobile (WebSocket + protocolo nyfm v1, pareamento, mDNS)
+        remote/WebSocketServer.cpp
+        remote/WebSocketServer.hpp
+        remote/MobileServer.cpp
+        remote/MobileServer.hpp
+        remote/PairingManager.cpp
+        remote/PairingManager.hpp
+        remote/PairingQr.cpp
+        remote/PairingQr.hpp
+        remote/ServiceAdvertiser.cpp
+        remote/ServiceAdvertiser.hpp
 )
+
+# QR Code generator (Nayuki, MIT — compatível com GPL-3), código de terceiros sem alterações.
+add_library(ny_qrcodegen STATIC
+        ${CMAKE_SOURCE_DIR}/third_party/qrcodegen/qrcodegen.cpp
+        ${CMAKE_SOURCE_DIR}/third_party/qrcodegen/qrcodegen.hpp
+)
+target_include_directories(ny_qrcodegen PUBLIC ${CMAKE_SOURCE_DIR}/third_party/qrcodegen)
+if (MSVC)
+    target_compile_options(ny_qrcodegen PRIVATE /W0)
+else ()
+    target_compile_options(ny_qrcodegen PRIVATE -w)
+endif ()
+
+# Recursos Qt (tema .qss e ícones FM+ da janela/bandeja). O .cpp gerado pelo rcc entra
+# no ny_ui; como é biblioteca estática, o main() chama Q_INIT_RESOURCE(resources) para o
+# linker não descartar o registro dos recursos.
+qt6_add_resources(NY_UI_RESOURCE_SOURCES resources.qrc)
+target_sources(ny_ui PRIVATE ${NY_UI_RESOURCE_SOURCES})
 
 set_target_properties(ny_ui PROPERTIES
         AUTOMOC ON
@@ -66,10 +108,14 @@ target_link_libraries(ny_ui
         Qt6::Core
         Qt6::Widgets
         Qt6::Concurrent
+        Qt6::Network
+        PRIVATE
+        ny_qrcodegen
 )
 
 if (WIN32)
-    target_link_libraries(ny_ui PUBLIC Psapi)
+    # dnsapi: anúncio DNS-SD/mDNS nativo (DnsServiceRegister)
+    target_link_libraries(ny_ui PUBLIC Psapi dnsapi)
 endif()
 
 # ── XCB Present: contagem real de FPS via eventos de apresentação de frames ──

@@ -6,6 +6,8 @@
 
 #include "DashboardViewModel.hpp"
 
+#include <string>
+
 #include <QtConcurrent/QtConcurrentRun>
 #include <QDateTime>
 
@@ -51,6 +53,13 @@ namespace ny::ui::viewmodels {
 
     DashboardViewModel::MemoryViewData DashboardViewModel::memoryData() const {
         return m_memoryData;
+    }
+
+    void DashboardViewModel::setRefreshIntervalMs(const int intervalMs) {
+        if (intervalMs <= 0 || intervalMs == m_refreshTimer.interval()) {
+            return;
+        }
+        m_refreshTimer.setInterval(intervalMs);
     }
 
     QString DashboardViewModel::statusText() const {
@@ -109,10 +118,30 @@ namespace ny::ui::viewmodels {
         m_cpuData.name = cpu.name.empty() ? QStringLiteral("Indisponivel") : QString::fromStdString(cpu.name);
         m_cpuData.frequency = QString("%1 MHz").arg(QString::number(cpu.averageFrequencyMHz, 'f', 0));
         m_cpuData.usage = QString("%1 %").arg(QString::number(cpu.usagePercent, 'f', 1));
-        m_cpuData.temperature = cpu.temperatureCelsius > 0.0
-            ? QString("%1 C").arg(QString::number(cpu.temperatureCelsius, 'f', 1))
+        const bool acpiApprox = cpu.sensorSource.find("acpi-thermal-zone") != std::string::npos;
+        if (cpu.temperatureCelsius > 0.0) {
+            m_cpuData.temperature = acpiApprox
+                ? QString("%1 C (aprox.)").arg(QString::number(cpu.temperatureCelsius, 'f', 1))
+                : QString("%1 C").arg(QString::number(cpu.temperatureCelsius, 'f', 1));
+            m_cpuData.temperatureHint = acpiApprox
+                ? QStringLiteral("Zona térmica ACPI (aproximada). Não é o sensor do pacote do processador.")
+                : QString();
+        } else {
+            m_cpuData.temperature = QStringLiteral("Sem sensor");
+            m_cpuData.temperatureHint = QStringLiteral(
+                "Este processador não expõe a temperatura sem um driver. Instale o PawnIO "
+                "(https://pawnio.eu ou winget install -e --id namazso.PawnIO) para ler o sensor do pacote. "
+                "O módulo IntelMSR já vem com o app. A ACL do dispositivo em geral exige executar o app como administrador.");
+        }
+        // Fan da CPU: lida do Super I/O (PawnIO) ou do LHM; a primeira é a da CPU quando identificada.
+        if (!cpu.fans.empty()) {
+            m_cpuData.fanRpm = QString("%1 RPM").arg(cpu.fans.front().rpm);
+        } else {
+            m_cpuData.fanRpm = QStringLiteral("Indisponivel");
+        }
+        m_cpuData.power = cpu.powerWatts.has_value()
+            ? QString("%1 W").arg(QString::number(cpu.powerWatts.value(), 'f', 1))
             : QStringLiteral("Indisponivel");
-        m_cpuData.fanRpm = QStringLiteral("Indisponivel");
 
         const auto& memory = result.snapshot->memory;
         m_memoryData.usage = QString("%1 %").arg(QString::number(memory.usagePercent(), 'f', 1));
@@ -144,7 +173,13 @@ namespace ny::ui::viewmodels {
                     .arg(QString::number(gpu.vramTotalGB))
                 : QStringLiteral("Indisponivel");
             gpuView.vramUsed = formatOptionalUInt64(gpu.vramUsedMB, "MB");
-            gpuView.fanRpm = QStringLiteral("Indisponivel");
+            gpuView.fanRpm = gpu.fanRpm.has_value()
+                ? QString("%1 RPM").arg(QString::number(gpu.fanRpm.value()))
+                : QStringLiteral("Indisponivel");
+            gpuView.hotspot = formatOptionalFloat(gpu.hotspotTemperatureCelsius, "C", 1);
+            gpuView.voltage = gpu.coreVoltageMilliVolts.has_value()
+                ? QString("%1 mV").arg(QString::number(gpu.coreVoltageMilliVolts.value()))
+                : QStringLiteral("Indisponivel");
             m_gpuData.push_back(gpuView);
         }
 
@@ -159,6 +194,8 @@ namespace ny::ui::viewmodels {
             unavailableGpu.vramTotal = QStringLiteral("Indisponivel");
             unavailableGpu.vramUsed = QStringLiteral("Indisponivel");
             unavailableGpu.fanRpm = QStringLiteral("Indisponivel");
+            unavailableGpu.hotspot = QStringLiteral("Indisponivel");
+            unavailableGpu.voltage = QStringLiteral("Indisponivel");
             m_gpuData.push_back(unavailableGpu);
         }
     }

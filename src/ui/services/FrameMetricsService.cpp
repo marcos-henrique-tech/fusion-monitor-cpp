@@ -22,6 +22,12 @@
 #include <QSet>
 #include <QtGui/qguiapplication_platform.h>
 
+#include "common/frame/IFrameMetricsBackend.hpp"
+#include "FpsTargetSettings.hpp"
+#if defined(Q_OS_WIN)
+#  include "windows/frame/ProcessGraphicsApiDetector.hpp"
+#endif
+
 // ── Hook: leitura de memória compartilhada ───────────────────────────────────
 #if defined(Q_OS_LINUX)
 #  include <fcntl.h>
@@ -168,6 +174,15 @@ void FrameMetricsService::start(qint64 pid) {
     m_geEventsReceived = 0;
     m_metrics          = FrameMetrics{};
     m_metrics.graphicsApi = detectApi(pid);
+    m_metrics.processId   = pid;
+
+    // Backend de plataforma (Windows: PresentMon/ETW)
+    if (ensurePlatformBackend()) {
+        m_backend->setTargetProcess(static_cast<std::uint32_t>(pid));
+        m_fpsTimer.start();
+        m_pollTimer.start();
+        return;
+    }
 
     // Tenta abrir o arquivo de memória compartilhada do hook (mecanismo 1)
     tryOpenHook();
@@ -178,8 +193,16 @@ void FrameMetricsService::start(qint64 pid) {
         findAndTrackGameWindows(pid);
     }
 
+    m_tickClock.start();
     m_fpsTimer.start();
     m_pollTimer.start();
+}
+
+void FrameMetricsService::setSampleIntervalMs(const int intervalMs) {
+    if (intervalMs <= 0 || intervalMs == m_fpsTimer.interval()) {
+        return;
+    }
+    m_fpsTimer.setInterval(intervalMs);   // se ativo, o QTimer reinicia com o novo intervalo
 }
 
 void FrameMetricsService::addPid(qint64 pid) {
@@ -191,6 +214,11 @@ void FrameMetricsService::addPid(qint64 pid) {
     if (!newApi.isEmpty() && newApi != m_metrics.graphicsApi) {
         m_metrics.graphicsApi = newApi;
         emit metricsChanged();
+    }
+
+    if (m_backend) {
+        m_backend->setTargetProcess(static_cast<std::uint32_t>(pid));
+        return;
     }
 
     // Se o hook não está ativo ainda, tenta novamente com o novo PID
@@ -210,6 +238,10 @@ void FrameMetricsService::stop() {
 
     closeHook();
     unregisterAll();
+    if (m_backend) {
+        m_backend->stop();   // encerra a sessão ETW; reabre no próximo start()
+    }
+    m_backendRetryTicks = 0;
 
     m_pid              = 0;
     m_xcbFrameCount    = 0;
@@ -244,6 +276,11 @@ FrameMetricsService::FrameMetrics FrameMetricsService::currentMetrics() const {
  *   2. XCB Present      — usa m_xcbFrameCount acumulado
  */
 void FrameMetricsService::onFpsTick() {
+    if (m_backend) {
+        pollPlatformBackend();
+        return;
+    }
+
     if (m_pid <= 0) return;
 
     uint32_t framesThisTick = 0;
@@ -276,7 +313,11 @@ void FrameMetricsService::onFpsTick() {
     FrameMetrics newMetrics;
     newMetrics.graphicsApi = m_metrics.graphicsApi;
     newMetrics.hookActive  = fromHook;
-    newMetrics.fps         = static_cast<float>(framesThisTick);
+    newMetrics.processId   = m_pid;
+    newMetrics.source      = fromHook ? QStringLiteral("LD_PRELOAD hook") : QStringLiteral("XCB Present");
+    // Frames contados no tick ÷ tempo real decorrido (o intervalo é configurável).
+    const qint64 elapsedMs = m_tickClock.isValid() ? m_tickClock.restart() : m_fpsTimer.interval();
+    newMetrics.fps         = static_cast<float>(framesThisTick * 1000.0 / static_cast<double>(qMax<qint64>(1, elapsedMs)));
     newMetrics.frameTimeMs = (newMetrics.fps > 0.1f) ? 1000.0f / newMetrics.fps : 0.0f;
 
     const bool changed = qAbs(newMetrics.fps - m_metrics.fps) > 0.5f
@@ -286,6 +327,7 @@ void FrameMetricsService::onFpsTick() {
         m_metrics = newMetrics;
         emit metricsChanged();
     }
+    emit sampled();
 }
 
 /**
@@ -294,6 +336,26 @@ void FrameMetricsService::onFpsTick() {
  * registrar novas janelas XCB Present.
  */
 void FrameMetricsService::onPollTick() {
+    if (m_backend) {
+        // Sem privilégio / falha: tenta de novo a cada ~30 s (15 ticks de 2 s).
+        using ny::infra::common::frame::FrameBackendState;
+        if (m_backend->state() != FrameBackendState::Running && ++m_backendRetryTicks >= 15) {
+            m_backendRetryTicks = 0;
+            if (ensurePlatformBackend()) {
+                m_backend->setTargetProcess(static_cast<std::uint32_t>(m_pid));
+            }
+        }
+        // Sem captura: mantém a API pelos módulos carregados.
+        if (m_backend->state() != FrameBackendState::Running) {
+            const QString api = detectApi(m_pid);
+            if (api != m_metrics.graphicsApi) {
+                m_metrics.graphicsApi = api;
+                emit metricsChanged();
+            }
+        }
+        return;
+    }
+
     if (m_pid <= 0) return;
 
     const QString api = detectApi(m_pid);
@@ -707,6 +769,12 @@ QString FrameMetricsService::detectApi(qint64 pid) const {
         return {};
     }
 
+#if defined(Q_OS_WIN)
+    using namespace ny::infra::windows::frame;
+    return QString::fromStdString(describeGraphicsApi(
+        scanProcessGraphicsModules(static_cast<std::uint32_t>(pid)), PresentRuntimeHint::Unknown));
+#else
+
     QFile mapsFile(QStringLiteral("/proc/%1/maps").arg(pid));
     if (!mapsFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
         return {};
@@ -750,6 +818,131 @@ QString FrameMetricsService::detectApi(qint64 pid) const {
     }
 
     return {};
+#endif
+}
+
+// ── Backend de plataforma (Windows: PresentMon/ETW) ───────────────────────────
+
+bool FrameMetricsService::hasPlatformBackend() {
+    if (!m_backend && !m_backendChecked) {
+        m_backendChecked = true;
+        m_backend = ny::infra::common::frame::createPlatformFrameMetricsBackend();
+        if (m_backend) {
+            reloadTargetPolicy();
+        }
+    }
+    return m_backend != nullptr;
+}
+
+void FrameMetricsService::reloadTargetPolicy() {
+    if (!m_backend) {
+        return;
+    }
+    const auto settings = FpsTargetSettings::load();
+    m_backend->setTargetPolicy(settings.toPolicy());
+    qInfo().noquote() << "[FrameMetrics] regras de FPS:" << settings.allowlist.size() << "permitidos,"
+                      << settings.denylist.size() << "bloqueados, limiar de GPU 3D/Compute"
+                      << QStringLiteral("%1%").arg(settings.gpuThresholdPercent);
+}
+
+void FrameMetricsService::setTargetProcess(qint64 pid) {
+    if (!m_backend || pid < 0) {
+        return;
+    }
+    if (pid == m_pid) {
+        return;
+    }
+    m_pid = pid;
+    m_metrics.processId   = pid;
+    m_metrics.graphicsApi = detectApi(pid);
+    m_backend->setTargetProcess(static_cast<std::uint32_t>(pid));
+    if (isRunning()) {
+        pollPlatformBackend();
+    }
+}
+
+bool FrameMetricsService::ensurePlatformBackend() {
+    using ny::infra::common::frame::FrameBackendState;
+
+    if (!hasPlatformBackend()) {
+        return false;   // Linux: caminho legado (hook / XCB Present)
+    }
+
+    if (m_backend->state() != FrameBackendState::Running) {
+        m_backend->start();
+    }
+
+    const QString status = QString::fromStdString(m_backend->statusMessage());
+    if (status != m_lastBackendStatus) {
+        m_lastBackendStatus = status;
+        if (m_backend->state() == FrameBackendState::Running) {
+            qInfo().noquote() << "[FrameMetrics]" << QString::fromStdString(m_backend->name()) << "-" << status;
+        } else {
+            qWarning().noquote() << "[FrameMetrics]" << QString::fromStdString(m_backend->name()) << "-" << status;
+        }
+    }
+    return true;
+}
+
+void FrameMetricsService::pollPlatformBackend() {
+    using ny::infra::common::frame::FrameBackendState;
+
+    FrameMetrics next;
+    next.processId   = m_pid;
+    next.graphicsApi = m_pid > 0 ? m_metrics.graphicsApi : QString{};
+    next.processName = m_pid > 0 ? m_metrics.processName : QString{};
+    next.source      = QString::fromStdString(m_backend->name());
+
+    if (m_backend->state() != FrameBackendState::Running) {
+        next.hookActive = false;
+        next.statusText = QString::fromStdString(m_backend->statusMessage());
+    } else {
+        next.hookActive = true;
+        if (const auto s = m_backend->sample()) {
+            next.processId = s->processId;
+            next.selectionReason = QString::fromStdString(s->selectionReason);
+            if (s->fps)            next.fps            = static_cast<float>(*s->fps);
+            if (s->frameTimeMs)    next.frameTimeMs    = static_cast<float>(*s->frameTimeMs);
+            if (s->frameTimeP99Ms) next.frameTimeP99Ms = static_cast<float>(*s->frameTimeP99Ms);
+            // Processo realmente medido (pode diferir do alvo: fallback automático).
+            const bool sameProcess = static_cast<qint64>(s->processId) == m_metrics.processId;
+            next.processName = s->processName.empty() && sameProcess
+                ? m_metrics.processName : QString::fromStdString(s->processName);
+            next.graphicsApi = s->graphicsApi.empty() && sameProcess
+                ? m_metrics.graphicsApi : QString::fromStdString(s->graphicsApi);
+            next.presentMode = QString::fromStdString(s->presentMode);
+        } else {
+            // Nenhum jogo/app 3D elegível (ou o alvo está na lista de bloqueados).
+            next.processId   = 0;
+            next.processName.clear();
+            next.graphicsApi.clear();
+        }
+    }
+
+    if (next.processId != m_metrics.processId || next.processName != m_metrics.processName
+        || next.selectionReason != m_metrics.selectionReason) {
+        qInfo().noquote() << "[FrameMetrics] processo medido:"
+                          << (next.processId > 0 ? QStringLiteral("%1 (%2)").arg(next.processId).arg(next.processName)
+                                                 : QStringLiteral("nenhum"))
+                          << "motivo:" << (next.processId > 0 && !next.selectionReason.isEmpty()
+                                               ? next.selectionReason : QStringLiteral("-"))
+                          << "api:" << next.graphicsApi << "modo:" << next.presentMode
+                          << "fps:" << next.fps << "alvo:" << m_pid;
+    }
+
+    const bool changed = qAbs(next.fps - m_metrics.fps) > 0.5f
+                      || qAbs(next.frameTimeMs - m_metrics.frameTimeMs) > 0.05f
+                      || next.hookActive  != m_metrics.hookActive
+                      || next.graphicsApi != m_metrics.graphicsApi
+                      || next.statusText  != m_metrics.statusText
+                      || next.presentMode != m_metrics.presentMode
+                      || next.processName != m_metrics.processName
+                      || next.processId   != m_metrics.processId;
+    m_metrics = next;
+    if (changed) {
+        emit metricsChanged();
+    }
+    emit sampled();
 }
 
 } // namespace ny::ui::services

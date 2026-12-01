@@ -4,11 +4,14 @@
  * @author Marcos Henrique
  * @date 04/01/2026
  * @brief Janela principal com sidebar, topbar e dashboard.
+ *
+ * É só uma visão: a coleta, a captura e o overlay vivem no ny::ui::app::MonitorRuntime,
+ * que pertence ao processo. A janela pode ser criada depois (modo --background),
+ * escondida na bandeja e reaberta sem interromper a captura.
  */
 #ifndef NY_FUSION_MONITOR_MAINWINDOW_HPP
 #define NY_FUSION_MONITOR_MAINWINDOW_HPP
 
-#include <memory>
 #include <QMainWindow>
 
 class QFrame;
@@ -19,16 +22,8 @@ namespace ny::ui::dashboard {
 class DashboardPage;
 }
 
-namespace ny::ui::qt {
-class OverlayWindow;
-}
-
-namespace ny::ui::viewmodels {
-class DashboardViewModel;
-}
-
-namespace ny::ui::services {
-class OverlayRuntimeController;
+namespace ny::ui::app {
+class MonitorRuntime;
 }
 
 namespace ny::ui::qt {
@@ -37,16 +32,40 @@ class MainWindow final : public QMainWindow {
     Q_OBJECT
 
 public:
-    explicit MainWindow(QWidget* parent = nullptr);
+    explicit MainWindow(ny::ui::app::MonitorRuntime& runtime, QWidget* parent = nullptr);
     ~MainWindow() override;
+
+    /// true = fechar só esconde na bandeja; false = fechar pede para sair.
+    void setHideOnClose(bool hide) { m_hideOnClose = hide; }
+    /// true = minimizar esconde na bandeja.
+    void setHideOnMinimize(bool hide) { m_hideOnMinimize = hide; }
+    /// true = closeEvent aceita o fechamento (Sair, --quit, logoff/desligamento).
+    void setQuitting(bool quitting) { m_quitting = quitting; }
+
+signals:
+    /// Fechar a janela sem bandeja: o usuário quer sair do app.
+    void quitRequested();
+    /// Botão "MOBILE": abrir a tela de conexão/pareamento do app mobile.
+    void mobileRequested();
+    /// A janela foi escondida na bandeja (X ou minimizar).
+    void hiddenToTray();
+
+protected:
+    void closeEvent(QCloseEvent* event) override;
+    void changeEvent(QEvent* event) override;
 
 private:
     void buildSidebar(QWidget* parent);
     void buildTopbar(QWidget* parent);
-    void applyTheme();
     void wireSignals();
+    void refreshDashboard();
     void openOverlaySettingsDialog();
     void refreshOverlayRuntimeStatus();
+
+    ny::ui::app::MonitorRuntime& m_runtime;
+    bool m_hideOnClose{false};
+    bool m_hideOnMinimize{false};
+    bool m_quitting{false};
 
     // ── Sidebar ──────────────────────────────────────────────────────────
     QFrame*      m_sidebar      { nullptr };
@@ -58,11 +77,6 @@ private:
 
     // ── Content ──────────────────────────────────────────────────────────
     ny::ui::dashboard::DashboardPage* m_dashboardPage{ nullptr };
-    std::unique_ptr<ny::ui::qt::OverlayWindow> m_overlayWindow;
-
-    // ── Backend ──────────────────────────────────────────────────────────
-    std::unique_ptr<ny::ui::viewmodels::DashboardViewModel> m_viewModel;
-    std::unique_ptr<ny::ui::services::OverlayRuntimeController> m_overlayRuntimeController;
 };
 
 } // namespace ny::ui::qt

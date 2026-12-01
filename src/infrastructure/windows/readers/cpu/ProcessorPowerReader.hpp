@@ -20,6 +20,7 @@ namespace ny::infra::windows::reader {
 
     struct ProcessorPowerSample {
         double currentMHz = 0.0;
+        double maxMHz = 0.0;     ///< frequência nominal (base) reportada pelo power manager
     };
 
     class ProcessorPowerReader {

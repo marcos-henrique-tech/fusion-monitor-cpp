@@ -14,13 +14,16 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLayoutItem>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSlider>
+#include <QSpinBox>
 #include <QStyle>
 #include <QVBoxLayout>
 
+#include "services/FpsTargetSettings.hpp"
 #include "viewmodels/OverlaySettingsViewModel.hpp"
 
 namespace ny::ui::qt {
@@ -93,6 +96,7 @@ OverlaySettingsDialog::OverlaySettingsDialog(QWidget* parent)
     setMinimumSize(860, 620);
 
     buildUi();
+    loadFpsTargetSettings(false);
     loadFromViewModel();
     wireSignals();
     refreshPreview();
@@ -263,6 +267,47 @@ void OverlaySettingsDialog::buildUi() {
         QStringLiteral("Ajuste a hierarquia visual para combinar com o tipo de jogo e o espaço disponível na tela."),
         formatLayout
     ));
+
+    // ── 4. Medição de FPS: quais apps contam ─────────────────────────────────
+    auto* fpsLayout = new QVBoxLayout;
+    fpsLayout->setContentsMargins(0, 0, 0, 0);
+    fpsLayout->setSpacing(12);
+
+    auto buildListEdit = [formHost](const QString& placeholder) {
+        auto* edit = new QPlainTextEdit(formHost);
+        edit->setObjectName(QStringLiteral("overlayListEdit"));
+        edit->setPlaceholderText(placeholder);
+        edit->setTabChangesFocus(true);
+        edit->setFixedHeight(96);
+        return edit;
+    };
+    m_fpsAllowlistEdit = buildListEdit(QStringLiteral("blender, unity, unrealeditor*, resolve..."));
+    m_fpsAllowlistEdit->setToolTip(QStringLiteral(
+        "Sempre medidos quando estão desenhando quadros (vencem a lista de bloqueados).\n"
+        "Nome do executável, sem diferenciar maiúsculas; \".exe\" opcional; * casa qualquer trecho."));
+    m_fpsDenylistEdit = buildListEdit(QStringLiteral("chrome, msedge, firefox, vlc..."));
+    m_fpsDenylistEdit->setToolTip(QStringLiteral(
+        "Nunca medidos, nem em tela cheia (navegadores, webviews, players de vídeo).\n"
+        "Nome do executável, sem diferenciar maiúsculas; \".exe\" opcional; * casa qualquer trecho."));
+
+    m_fpsGpuThresholdSpin = new QSpinBox(formHost);
+    m_fpsGpuThresholdSpin->setObjectName(QStringLiteral("overlaySpin"));
+    m_fpsGpuThresholdSpin->setRange(1, 100);
+    m_fpsGpuThresholdSpin->setSuffix(QStringLiteral("%"));
+    m_fpsGpuThresholdSpin->setToolTip(QStringLiteral(
+        "Apps fora das listas só contam em tela cheia, ou em primeiro plano com uso de GPU 3D/Compute\n"
+        "acima deste valor por ~2 s (decodificação de vídeo não conta). Param após ~3 s abaixo de ~55% dele."));
+
+    fpsLayout->addWidget(buildRow(QStringLiteral("Sempre medir"), m_fpsAllowlistEdit));
+    fpsLayout->addWidget(buildRow(QStringLiteral("Nunca medir"), m_fpsDenylistEdit));
+    fpsLayout->addWidget(buildRow(QStringLiteral("Uso mínimo de GPU 3D"), m_fpsGpuThresholdSpin));
+
+    formLayout->addWidget(buildSectionCard(
+        QStringLiteral("4. Medição de FPS"),
+        QStringLiteral("Jogos em tela cheia e os apps de \"Sempre medir\" contam; os de \"Nunca medir\" não. "
+                       "Os demais só em primeiro plano e com carga 3D alta. Separe por vírgula ou linha."),
+        fpsLayout
+    ));
     formLayout->addStretch();
 
     scrollArea->setWidget(formHost);
@@ -337,6 +382,7 @@ void OverlaySettingsDialog::buildUi() {
 
     connect(restoreDefaultsButton, &QPushButton::clicked, this, [this]() {
         m_settings->restoreDefaults();
+        loadFpsTargetSettings(true);
         loadFromViewModel();
         refreshPreview();
         updateValidationState();
@@ -496,7 +542,22 @@ void OverlaySettingsDialog::saveAndAccept() {
     }
 
     m_settings->save();
+
+    ny::ui::services::FpsTargetSettings fps;
+    fps.allowlist = ny::ui::services::FpsTargetSettings::parseList(m_fpsAllowlistEdit->toPlainText());
+    fps.denylist  = ny::ui::services::FpsTargetSettings::parseList(m_fpsDenylistEdit->toPlainText());
+    fps.gpuThresholdPercent = m_fpsGpuThresholdSpin->value();
+    fps.save();
+
     accept();
+}
+
+void OverlaySettingsDialog::loadFpsTargetSettings(const bool defaults) {
+    const auto fps = defaults ? ny::ui::services::FpsTargetSettings::defaults()
+                              : ny::ui::services::FpsTargetSettings::load();
+    m_fpsAllowlistEdit->setPlainText(fps.allowlist.join(QStringLiteral(", ")));
+    m_fpsDenylistEdit->setPlainText(fps.denylist.join(QStringLiteral(", ")));
+    m_fpsGpuThresholdSpin->setValue(fps.gpuThresholdPercent);
 }
 
 QWidget* OverlaySettingsDialog::buildSectionCard(
