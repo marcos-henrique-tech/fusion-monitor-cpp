@@ -67,24 +67,26 @@ void MainWindow::buildSidebar(QWidget* sideWidget) {
 
     layout->addSpacing(6);
 
-    // Nav items: icon char + label
+    // Única página de conteúdo: o dashboard (HOME). OVER e MOBILE abrem
+    // diálogos. Itens sem página, ou que só repetiam controles do dashboard,
+    // não entram no menu.
     struct NavItem { QString icon; QString text; };
     const NavItem items[] = {
-        { "⌂",  "HOME"      },
-        { "⊞",  "TUNING"    },
-        { "⊕",  "FANS"      },
-        { "⚡",  "OVER" },
-        { "▲",  "BENCH" },
+        { "⌂",  "HOME"   },
+        { "⚡",  "OVER"   },
         { "⇄",  "MOBILE" },
     };
 
-    bool first = true;
-    for (auto& item : items) {
+    for (const auto& item : items) {
         auto* btn = makeSideBtn(item.icon, item.text, sideWidget);
         if (item.text == "HOME") {
             m_homeBtn = btn;
-        }
-        if (item.text == "OVER") {
+            m_activeSideBtn = btn;
+            btn->setChecked(true);
+            connect(btn, &QToolButton::clicked, this, [this, btn]() {
+                m_activeSideBtn = btn;
+            });
+        } else if (item.text == "OVER") {
             m_overlayBtn = btn;
             btn->setCheckable(false);
             btn->setAutoExclusive(false);
@@ -95,25 +97,11 @@ void MainWindow::buildSidebar(QWidget* sideWidget) {
             btn->setAutoExclusive(false);
             btn->setToolTip(QStringLiteral("Conectar celular/tablet (pareamento e status do servidor)"));
             connect(btn, &QToolButton::clicked, this, &MainWindow::mobileRequested);
-        } else {
-            connect(btn, &QToolButton::clicked, this, [this, btn]() {
-                m_activeSideBtn = btn;
-            });
-        }
-        if (first) {
-            btn->setChecked(true);
-            m_activeSideBtn = btn;
-            first = false;
         }
         layout->addWidget(btn);
     }
 
     layout->addStretch();
-
-    auto* settingsBtn = makeSideBtn("⚙", "SETTINGS", sideWidget);
-    settingsBtn->setCheckable(false);
-    settingsBtn->setAutoExclusive(false);
-    layout->addWidget(settingsBtn);
 }
 
 // ── buildTopbar ───────────────────────────────────────────────────────────────
