@@ -121,6 +121,8 @@ if(WIN32)
             windows/readers/cpu/ProcessorPowerReader.hpp
             windows/readers/cpu/PdhProcessorFrequencyReader.cpp
             windows/readers/cpu/PdhProcessorFrequencyReader.hpp
+            windows/readers/cpu/PdhThermalZoneReader.cpp
+            windows/readers/cpu/PdhThermalZoneReader.hpp
             windows/readers/cpu/ProcessorTimesReader.cpp
             windows/readers/cpu/ProcessorTimesReader.hpp
             windows/readers/cpu/RegistryCpuReader.cpp

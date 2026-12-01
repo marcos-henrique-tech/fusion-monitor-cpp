@@ -12,7 +12,9 @@
  *
  * @brief Temperatura da CPU no Windows.
  *        1) backends de baixo nível (ThermGuard -> PawnIO -> LHM) via CpuLowLevelService
- *        2) fallback: WMI MSAcpi_ThermalZoneTemperature (zona térmica ACPI)
+ *        2) fallback sem driver: PDH Thermal Zone Information (nomes em inglês)
+ *        3) fallback: WMI MSAcpi_ThermalZoneTemperature e
+ *           Win32_PerfFormattedData_Counters_ThermalZoneInformation
  */
 #pragma once
 #ifndef NY_FUSION_MONITOR_WINDOWSCPUTEMPERATURESENSOR_HPP
@@ -20,11 +22,16 @@
 
 #include <chrono>
 #include <memory>
+#include <string>
 #include <vector>
 #include "common/cpu/ICpuTemperatureSensor.hpp"
 
 namespace ny::infra::windows::lowlevel {
     class CpuLowLevelService;
+}
+
+namespace ny::infra::windows::reader {
+    class PdhThermalZoneReader;
 }
 
 namespace ny::infra::windows::sensor {
@@ -41,15 +48,18 @@ namespace ny::infra::windows::sensor {
 
         double readAverageTemperatureCelsius() const override;
         std::vector<double> readPerCoreTemperatureCelsius() const override;
+        [[nodiscard]] std::string source() const override;
 
     private:
         std::shared_ptr<ny::infra::windows::lowlevel::CpuLowLevelService> m_service;
+        std::unique_ptr<ny::infra::windows::reader::PdhThermalZoneReader> m_pdhThermal;
         bool m_ownsService{ false };
         int m_coreCount{ 0 };
         std::chrono::steady_clock::time_point m_nextWmiAttempt{};
 
         double m_averageTemperature{ 0.0 };
         std::vector<double> m_perCoreTemperatures;
+        std::string m_source;
     };
 
 }

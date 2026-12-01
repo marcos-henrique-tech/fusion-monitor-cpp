@@ -13,6 +13,7 @@
  *
  * @brief
  */
+#include <string>
 #include <vector>
 #include "../ISensor.hpp"
 
@@ -24,5 +25,7 @@ namespace ny::infra::common {
 
         virtual double readAverageTemperatureCelsius() const = 0;
         virtual std::vector<double> readPerCoreTemperatureCelsius() const = 0;
+        /// Identificador da fonte (ex.: "PawnIO", "acpi-thermal-zone"). Vazio se desconhecida.
+        [[nodiscard]] virtual std::string source() const { return {}; }
     };
 }

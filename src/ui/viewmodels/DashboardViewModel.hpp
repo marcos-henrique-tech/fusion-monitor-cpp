@@ -31,6 +31,7 @@ namespace ny::ui::viewmodels {
             QString frequency;
             QString usage;
             QString temperature;
+            QString temperatureHint;
             QString fanRpm;
             QString power;
         };

@@ -266,8 +266,9 @@ void CpuPanel::updateData(
     const float tempVal = parseFirstFloat(cpu.temperature, 0.0f);
     m_gauge->setPrimaryTitle("TEMPERATURE");
     m_gauge->setPrimaryValue(tempVal > 0.0f
-        ? QString::number(tempVal, 'f', 1) + "\u00B0C"
-        : "—");
+        ? QString::number(tempVal, 'f', 1) + QString::fromUtf8("\u00B0C")
+        : QStringLiteral("sem\nsensor"));
+    m_gauge->setToolTip(cpu.temperatureHint);
 
     // Secondary: frequency
     const float freqMHz = parseFirstFloat(cpu.frequency, 0.0f);

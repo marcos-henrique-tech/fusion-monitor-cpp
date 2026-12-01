@@ -14,6 +14,7 @@
 #include "WindowsCpuTemperatureSensor.hpp"
 #include "ny/log/Logger.hpp"
 #include "windows/lowlevel/CpuLowLevelService.hpp"
+#include "windows/readers/cpu/PdhThermalZoneReader.hpp"
 #include "windows/readers/cpu/WmiTemperatureReader.hpp"
 #include "windows/readers/cpu/LogicalProcessorReader.hpp"
 
@@ -74,12 +75,29 @@ namespace ny::infra::windows::sensor {
                 } else {
                     m_perCoreTemperatures.assign(m_coreCount > 0 ? m_coreCount : 1, m_averageTemperature);
                 }
+                m_source = m_service->source();
                 return;
             }
         }
 
         // ============================================================
-        // 2) WMI (zona térmica ACPI)
+        // 2) PDH zona térmica ACPI (sem driver, sem elevação)
+        // ============================================================
+
+        if (!m_pdhThermal) {
+            m_pdhThermal = std::make_unique<PdhThermalZoneReader>();
+        }
+        if (m_pdhThermal->available()) {
+            if (auto pdh = m_pdhThermal->read(); pdh.has_value()) {
+                m_averageTemperature = pdh->celsius;
+                m_perCoreTemperatures.assign(m_coreCount > 0 ? m_coreCount : 1, pdh->celsius);
+                m_source = "acpi-thermal-zone";
+                return;
+            }
+        }
+
+        // ============================================================
+        // 3) WMI (MSAcpi e Win32_Perf zona térmica)
         // ============================================================
 
         const auto now = std::chrono::steady_clock::now();
@@ -88,6 +106,7 @@ namespace ny::infra::windows::sensor {
             if (auto wmiTemp = wmi.readTemperatureCelsius(); wmiTemp.has_value()) {
                 m_averageTemperature = *wmiTemp;
                 m_perCoreTemperatures.assign(m_coreCount > 0 ? m_coreCount : 1, *wmiTemp);
+                m_source = "acpi-thermal-zone";
                 return;
             }
             m_nextWmiAttempt = now + kWmiRetryInterval;
@@ -101,6 +120,7 @@ namespace ny::infra::windows::sensor {
 
         m_averageTemperature = 0.0;
         m_perCoreTemperatures.clear();
+        m_source.clear();
     }
 
     double WindowsCpuTemperatureSensor::readAverageTemperatureCelsius() const {
@@ -109,6 +129,10 @@ namespace ny::infra::windows::sensor {
 
     std::vector<double> WindowsCpuTemperatureSensor::readPerCoreTemperatureCelsius() const {
         return m_perCoreTemperatures;
+    }
+
+    std::string WindowsCpuTemperatureSensor::source() const {
+        return m_source;
     }
 
 } // namespace ny::infra::windows::sensor

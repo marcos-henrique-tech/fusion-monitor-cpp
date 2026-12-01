@@ -6,6 +6,8 @@
 
 #include "DashboardViewModel.hpp"
 
+#include <string>
+
 #include <QtConcurrent/QtConcurrentRun>
 #include <QDateTime>
 
@@ -116,9 +118,21 @@ namespace ny::ui::viewmodels {
         m_cpuData.name = cpu.name.empty() ? QStringLiteral("Indisponivel") : QString::fromStdString(cpu.name);
         m_cpuData.frequency = QString("%1 MHz").arg(QString::number(cpu.averageFrequencyMHz, 'f', 0));
         m_cpuData.usage = QString("%1 %").arg(QString::number(cpu.usagePercent, 'f', 1));
-        m_cpuData.temperature = cpu.temperatureCelsius > 0.0
-            ? QString("%1 C").arg(QString::number(cpu.temperatureCelsius, 'f', 1))
-            : QStringLiteral("Indisponivel");
+        const bool acpiApprox = cpu.sensorSource.find("acpi-thermal-zone") != std::string::npos;
+        if (cpu.temperatureCelsius > 0.0) {
+            m_cpuData.temperature = acpiApprox
+                ? QString("%1 C (aprox.)").arg(QString::number(cpu.temperatureCelsius, 'f', 1))
+                : QString("%1 C").arg(QString::number(cpu.temperatureCelsius, 'f', 1));
+            m_cpuData.temperatureHint = acpiApprox
+                ? QStringLiteral("Zona térmica ACPI (aproximada). Não é o sensor do pacote do processador.")
+                : QString();
+        } else {
+            m_cpuData.temperature = QStringLiteral("Sem sensor");
+            m_cpuData.temperatureHint = QStringLiteral(
+                "Este processador não expõe a temperatura sem um driver. Instale o PawnIO "
+                "(https://pawnio.eu ou winget install -e --id namazso.PawnIO) para ler o sensor do pacote. "
+                "O módulo IntelMSR já vem com o app. A ACL do dispositivo em geral exige executar o app como administrador.");
+        }
         // Fan da CPU: lida do Super I/O (PawnIO) ou do LHM; a primeira é a da CPU quando identificada.
         if (!cpu.fans.empty()) {
             m_cpuData.fanRpm = QString("%1 RPM").arg(cpu.fans.front().rpm);

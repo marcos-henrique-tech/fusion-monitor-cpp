@@ -96,20 +96,105 @@ namespace ny::infra::windows::reader {
             }
             return std::nullopt;
         }
+
+        static std::optional<double> ConvertHighPrecisionToCelsius(double raw) {
+            const double celsius = (raw / 10.0) - 273.15;
+            if (celsius >= 1.0 && celsius <= 115.0 && std::isfinite(celsius)) {
+                return celsius;
+            }
+            return std::nullopt;
+        }
+
+        static std::optional<double> ClampPlausibleCelsius(std::optional<double> celsius) {
+            if (celsius && (*celsius < 1.0 || *celsius > 115.0 || !std::isfinite(*celsius))) {
+                return std::nullopt;
+            }
+            return celsius;
+        }
+
+        static std::optional<double> QueryBestTemperature(
+            IWbemLocator* locator,
+            const wchar_t* namespacePath,
+            const wchar_t* wql,
+            const std::vector<std::wstring>& props)
+        {
+            if (locator == nullptr) {
+                return std::nullopt;
+            }
+
+            IWbemServices* services = nullptr;
+            HRESULT hr = locator->ConnectServer(
+                _bstr_t(namespacePath), nullptr, nullptr, nullptr, 0, nullptr, nullptr, &services);
+            if (FAILED(hr) || services == nullptr) {
+                return std::nullopt;
+            }
+
+            hr = CoSetProxyBlanket(
+                services,
+                RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr,
+                RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
+                nullptr, EOAC_NONE);
+            if (FAILED(hr)) {
+                services->Release();
+                return std::nullopt;
+            }
+
+            IEnumWbemClassObject* enumerator = nullptr;
+            const BSTR queryLang = SysAllocString(L"WQL");
+            const BSTR query = SysAllocString(wql);
+            hr = services->ExecQuery(
+                queryLang,
+                query,
+                WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
+                nullptr,
+                &enumerator);
+            SysFreeString(queryLang);
+            SysFreeString(query);
+            if (FAILED(hr) || enumerator == nullptr) {
+                services->Release();
+                return std::nullopt;
+            }
+
+            double bestC = std::numeric_limits<double>::lowest();
+            IWbemClassObject* obj = nullptr;
+            ULONG returned = 0;
+            while (SUCCEEDED(enumerator->Next(WBEM_INFINITE, 1, &obj, &returned)) && returned == 1) {
+                for (const auto& prop : props) {
+                    VARIANT vtProp;
+                    VariantInit(&vtProp);
+                    const HRESULT getHr = obj->Get(prop.c_str(), 0, &vtProp, nullptr, nullptr);
+                    if (SUCCEEDED(getHr) && vtProp.vt != VT_EMPTY && vtProp.vt != VT_NULL) {
+                        if (auto rawOpt = VariantToDouble(vtProp)) {
+                            auto cOpt = (prop == L"HighPrecisionTemperature")
+                                ? ConvertHighPrecisionToCelsius(*rawOpt)
+                                : ClampPlausibleCelsius(ConvertRawToCelsius(*rawOpt));
+                            if (cOpt && *cOpt > bestC) {
+                                bestC = *cOpt;
+                            }
+                        }
+                    }
+                    VariantClear(&vtProp);
+                }
+                obj->Release();
+                obj = nullptr;
+            }
+
+            enumerator->Release();
+            services->Release();
+            if (bestC == std::numeric_limits<double>::lowest()) {
+                return std::nullopt;
+            }
+            return bestC;
+        }
     } // namespace
 
     std::optional<double> WmiTemperatureReader::readTemperatureCelsius() const {
         using ny::log::Logger;
         Logger::log(ny::log::Level::Debug, "WmiTemperatureReader", "Starting WMI temperature read");
 
-        ComInit com; // inicializa COM no escopo
-        // Mesmo que CoInitializeEx retorne RPC_E_CHANGED_MODE, prosseguimos; ComInit cuida do CoUninitialize.
+        ComInit com;
 
         IWbemLocator* locator = nullptr;
-        IWbemServices* services = nullptr;
-        IEnumWbemClassObject* enumerator = nullptr;
-        IWbemClassObject* obj = nullptr;
-
         HRESULT hr = CoCreateInstance(
             CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER,
             IID_IWbemLocator, reinterpret_cast<LPVOID*>(&locator));
@@ -118,107 +203,32 @@ namespace ny::infra::windows::reader {
             return std::nullopt;
         }
 
-        hr = locator->ConnectServer(
-            _bstr_t(L"ROOT\\WMI"), nullptr, nullptr, nullptr, 0, nullptr, nullptr, &services);
-        if (FAILED(hr) || services == nullptr) {
-            Logger::log(ny::log::Level::Warn, "WmiTemperatureReader", "ConnectServer(ROOT\\WMI) failed: " + std::to_string(hr));
+        const auto msacpi = QueryBestTemperature(
+            locator,
+            L"ROOT\\WMI",
+            L"SELECT * FROM MSAcpi_ThermalZoneTemperature",
+            { L"CurrentTemperature", L"Temperature", L"CurrentReading" });
+        if (msacpi.has_value()) {
+            Logger::log(ny::log::Level::Info, "WmiTemperatureReader",
+                "WMI MSAcpi temperature read: " + std::to_string(*msacpi) + " C");
             locator->Release();
-            return std::nullopt;
+            return msacpi;
         }
 
-        // Ajusta segurança do proxy para permitir chamadas
-        hr = CoSetProxyBlanket(
-            services,
-            RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr,
-            RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
-            nullptr, EOAC_NONE);
-        if (FAILED(hr)) {
-            Logger::log(ny::log::Level::Warn, "WmiTemperatureReader", "CoSetProxyBlanket failed: " + std::to_string(hr));
-            services->Release();
-            locator->Release();
-            return std::nullopt;
-        }
-
-        // Query WMI
-        const BSTR queryLang = SysAllocString(L"WQL");
-        const BSTR query = SysAllocString(L"SELECT * FROM MSAcpi_ThermalZoneTemperature");
-        hr = services->ExecQuery(
-            queryLang,
-            query,
-            WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
-            nullptr,
-            &enumerator);
-        SysFreeString(queryLang);
-        SysFreeString(query);
-
-        if (FAILED(hr) || enumerator == nullptr) {
-            Logger::log(ny::log::Level::Debug, "WmiTemperatureReader", "WMI query returned no enumerator or failed: " + std::to_string(hr));
-            services->Release();
-            locator->Release();
-            return std::nullopt;
-        }
-
-        // Propriedades candidatas
-        const std::vector<std::wstring> candidateProps = {
-            L"CurrentTemperature",
-            L"Temperature",
-            L"CurrentReading"
-        };
-
-        double bestC = std::numeric_limits<double>::lowest();
-        ULONG returned = 0;
-
-        while (SUCCEEDED(enumerator->Next(WBEM_INFINITE, 1, &obj, &returned)) && returned == 1) {
-            // Tenta InstanceName para diagnóstico (se existir)
-            VARIANT vtName; VariantInit(&vtName);
-            if (SUCCEEDED(obj->Get(L"InstanceName", 0, &vtName, nullptr, nullptr)) && vtName.vt == VT_BSTR) {
-                _bstr_t b(vtName.bstrVal);
-                std::wstring instanceName = static_cast<const wchar_t*>(b);
-                Logger::log(ny::log::Level::Debug, "WmiTemperatureReader", "Found instance: " + std::string(instanceName.begin(), instanceName.end()));
-            }
-            VariantClear(&vtName);
-
-            for (const auto& prop : candidateProps) {
-                VARIANT vtProp; VariantInit(&vtProp);
-                HRESULT getHr = obj->Get(prop.c_str(), 0, &vtProp, nullptr, nullptr);
-                if (SUCCEEDED(getHr) && vtProp.vt != VT_EMPTY && vtProp.vt != VT_NULL) {
-                    auto rawOpt = VariantToDouble(vtProp);
-                    if (rawOpt.has_value()) {
-                        double raw = rawOpt.value();
-                        auto cOpt = ConvertRawToCelsius(raw);
-                        if (cOpt.has_value()) {
-                            double celsius = cOpt.value();
-                            Logger::log(ny::log::Level::Debug, "WmiTemperatureReader",
-                                "Property " + std::string(prop.begin(), prop.end()) +
-                                " raw=" + std::to_string(raw) +
-                                " -> " + std::to_string(celsius) + " C");
-                            if (celsius > bestC) bestC = celsius;
-                        }
-                        else {
-                            Logger::log(ny::log::Level::Debug, "WmiTemperatureReader",
-                                "Property " + std::string(prop.begin(), prop.end()) +
-                                " raw=" + std::to_string(raw) + " could not be converted");
-                        }
-                    }
-                }
-                VariantClear(&vtProp);
-            }
-
-            obj->Release();
-            obj = nullptr;
-        }
-
-        enumerator->Release();
-        services->Release();
+        const auto perf = QueryBestTemperature(
+            locator,
+            L"ROOT\\CIMV2",
+            L"SELECT * FROM Win32_PerfFormattedData_Counters_ThermalZoneInformation",
+            { L"HighPrecisionTemperature", L"Temperature" });
         locator->Release();
-
-        if (bestC == std::numeric_limits<double>::lowest()) {
-            Logger::log(ny::log::Level::Debug, "WmiTemperatureReader", "No valid temperature found via WMI");
-            return std::nullopt;
+        if (perf.has_value()) {
+            Logger::log(ny::log::Level::Info, "WmiTemperatureReader",
+                "WMI ThermalZoneInformation temperature read: " + std::to_string(*perf) + " C");
+            return perf;
         }
 
-        Logger::log(ny::log::Level::Info, "WmiTemperatureReader", "WMI temperature read: " + std::to_string(bestC) + " C");
-        return bestC;
+        Logger::log(ny::log::Level::Debug, "WmiTemperatureReader", "No valid temperature found via WMI");
+        return std::nullopt;
     }
 
 } // namespace ny::infra::windows::reader

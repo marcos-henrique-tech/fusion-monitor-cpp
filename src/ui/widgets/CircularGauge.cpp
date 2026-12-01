@@ -88,8 +88,9 @@ void CircularGauge::paintEvent(QPaintEvent*) {
         if (!bold) f.setLetterSpacing(QFont::AbsoluteSpacing, 0.7);
         p.setFont(f);
         p.setPen(color);
-        const double lh = QFontMetrics(f).height() * 1.18;
-        QRectF r(cx - innerR, yCenter - lh * 0.5, innerR * 2.0, lh);
+        const int lines = qMax(1, text.count(QChar('\n')) + 1);
+        const double lh = QFontMetrics(f).height() * 1.12;
+        QRectF r(cx - innerR, yCenter - lh * 0.5 * lines, innerR * 2.0, lh * lines);
         p.drawText(r, Qt::AlignHCenter | Qt::AlignVCenter, text);
     };
 

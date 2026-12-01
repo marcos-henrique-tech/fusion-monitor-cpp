@@ -84,6 +84,16 @@ namespace ny::infra::windows {
             info.sensorSource = m_lowLevel->source();
         }
 
+        if (info.temperatureCelsius > 0.0 && !info.packageTemperatureCelsius) {
+            info.packageTemperatureCelsius = info.temperatureCelsius;
+        }
+        if (m_temperatureSensor) {
+            const auto src = m_temperatureSensor->source();
+            if (!src.empty()) {
+                info.sensorSource = src;
+            }
+        }
+
         const auto frequencies = m_frequencySensor->readPerThreadFrequencyMHz();
         const auto usage = m_usageSensor->readPerThreadUsagePercent();
 
