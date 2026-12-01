@@ -25,10 +25,10 @@ target_include_directories(ny_fusion_monitor
         ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
-# Windows: fora do Debug o executável é GUI (sem janela de console no modo --background).
-# O Debug mantém o console para ver os logs.
+# Windows: o executável é GUI (sem janela de console). Os logs vão para arquivo;
+# use --console se quiser uma janela de console sob demanda.
 if(WIN32)
-    set_target_properties(ny_fusion_monitor PROPERTIES WIN32_EXECUTABLE $<NOT:$<CONFIG:Debug>>)
+    set_target_properties(ny_fusion_monitor PROPERTIES WIN32_EXECUTABLE TRUE)
     # Ícone do .exe (Explorer/atalhos/janelas) + informações de versão.
     target_sources(ny_fusion_monitor PRIVATE ny_fusion_monitor.rc)
 endif()

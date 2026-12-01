@@ -1,5 +1,9 @@
 #include <atomic>
 #include <cstdio>
+#include <cstring>
+#include <iostream>
+#include <string>
+#include <thread>
 
 #include <QByteArray>
 #include <QCommandLineParser>
@@ -7,15 +11,19 @@
 #include <QDir>
 #include <QDebug>
 #include <QMetaObject>
+#include <QStandardPaths>
 #include <QtWidgets/QApplication>
 
 #include "app/AppShell.hpp"
 #include "app/SingleInstance.hpp"
 
 #if defined(Q_OS_WIN)
+#include "ny/log/Logger.hpp"
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <fcntl.h>
+#include <io.h>
 #include <windows.h>
 #endif
 
@@ -62,6 +70,7 @@ static void enforceXWaylandIfNeeded() {
 namespace {
 
 std::atomic<bool> g_shutdownComplete{false};
+std::atomic<bool> g_mirrorLogsToConsole{false};
 
 /**
  * Ctrl+C / fechar o console / logoff: pede um encerramento normal ao loop do Qt para
@@ -81,7 +90,7 @@ BOOL WINAPI consoleCtrlHandler(DWORD type) {
     return TRUE;
 }
 
-/// Em segundo plano não deixa uma janela de console aberta (build de console/Debug).
+/// Em segundo plano não deixa uma janela de console aberta (ex.: --console).
 void detachOwnConsole() {
     DWORD processes[2]{};
     const HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
@@ -93,6 +102,139 @@ void detachOwnConsole() {
     }
 }
 
+bool argvHasFlag(int argc, char* argv[], const char* name) {
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], name) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool argvHasAnyFlag(int argc, char* argv[], const char* const* names, int count) {
+    for (int i = 0; i < count; ++i) {
+        if (argvHasFlag(argc, argv, names[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void qtMessageHandler(QtMsgType type, const QMessageLogContext& ctx, const QString& msg) {
+    ny::log::Level level = ny::log::Level::Info;
+    switch (type) {
+    case QtDebugMsg:    level = ny::log::Level::Debug; break;
+    case QtInfoMsg:     level = ny::log::Level::Info;  break;
+    case QtWarningMsg:  level = ny::log::Level::Warn;  break;
+    case QtCriticalMsg:
+    case QtFatalMsg:    level = ny::log::Level::Error; break;
+    }
+    const char* tag = (ctx.category && ctx.category[0] != '\0') ? ctx.category : "Qt";
+    const QString text = qFormatLogMessage(type, ctx, msg);
+    ny::log::Logger::log(level, tag, text.toStdString());
+    if (g_mirrorLogsToConsole.load()) {
+        const QByteArray line = text.toUtf8();
+        fwrite(line.constData(), 1, static_cast<size_t>(line.size()), stderr);
+        fputc('\n', stderr);
+        fflush(stderr);
+    }
+}
+
+void ensureWindowsConsole(bool allocateIfNeeded) {
+    if (GetConsoleWindow() == nullptr) {
+        const bool attached = AttachConsole(ATTACH_PARENT_PROCESS) != 0;
+        if (!attached) {
+            if (!allocateIfNeeded || !AllocConsole()) {
+                return;
+            }
+            SetConsoleTitleW(L"NyFusion Monitor");
+        }
+    }
+    FILE* fp = nullptr;
+    freopen_s(&fp, "CONOUT$", "w", stdout);
+    freopen_s(&fp, "CONOUT$", "w", stderr);
+    freopen_s(&fp, "CONIN$", "r", stdin);
+    std::cout.clear();
+    std::cerr.clear();
+    std::cin.clear();
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+    g_mirrorLogsToConsole.store(true);
+}
+
+void redirectStdioToLogger() {
+    HANDLE readHandle = INVALID_HANDLE_VALUE;
+    HANDLE writeHandle = INVALID_HANDLE_VALUE;
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = FALSE;
+    if (!CreatePipe(&readHandle, &writeHandle, &sa, 0)) {
+        return;
+    }
+    SetStdHandle(STD_OUTPUT_HANDLE, writeHandle);
+    SetStdHandle(STD_ERROR_HANDLE, writeHandle);
+    const int fd = _open_osfhandle(reinterpret_cast<intptr_t>(writeHandle), _O_TEXT);
+    if (fd == -1) {
+        CloseHandle(writeHandle);
+        CloseHandle(readHandle);
+        return;
+    }
+    _dup2(fd, _fileno(stdout));
+    _dup2(fd, _fileno(stderr));
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    setvbuf(stderr, nullptr, _IONBF, 0);
+    std::cout.clear();
+    std::cerr.clear();
+    std::thread([readHandle]() {
+        char buf[1024];
+        DWORD n = 0;
+        std::string acc;
+        while (ReadFile(readHandle, buf, sizeof(buf), &n, nullptr) && n > 0) {
+            acc.append(buf, buf + n);
+            std::size_t pos = 0;
+            while ((pos = acc.find('\n')) != std::string::npos) {
+                std::string line = acc.substr(0, pos);
+                if (!line.empty() && line.back() == '\r') {
+                    line.pop_back();
+                }
+                if (!line.empty()) {
+                    ny::log::Logger::log(ny::log::Level::Debug, "stdio", line);
+                }
+                acc.erase(0, pos + 1);
+            }
+        }
+        if (!acc.empty()) {
+            ny::log::Logger::log(ny::log::Level::Debug, "stdio", acc);
+        }
+        CloseHandle(readHandle);
+    }).detach();
+}
+
+void initFileLogging(int argc, char* argv[]) {
+    QCoreApplication::setOrganizationName(QStringLiteral("Nyfari"));
+    QCoreApplication::setApplicationName(QStringLiteral("NyFusionMonitor"));
+    const QString logDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
+                           + QStringLiteral("/logs");
+    const QString logPath = QDir(logDir).filePath(QStringLiteral("ny-fusion-monitor.log"));
+    ny::log::Logger::init(logPath.toStdString());
+    qInstallMessageHandler(qtMessageHandler);
+
+    static const char* kConsoleFlag[] = {"--console"};
+    static const char* kCliFlags[] = {
+        "--console", "-h", "--help", "-v", "--version", "--pair", "--quit"};
+    const bool wantConsole = argvHasAnyFlag(argc, argv, kConsoleFlag, 1);
+    const bool wantCliStdio = argvHasAnyFlag(argc, argv, kCliFlags, 7);
+    if (wantCliStdio) {
+        ensureWindowsConsole(wantConsole);
+    } else {
+        redirectStdioToLogger();
+    }
+    ny::log::Logger::log(
+        ny::log::Level::Info,
+        "App",
+        std::string("iniciando, log em ") + logPath.toStdString());
+}
+
 } // namespace
 #endif
 
@@ -101,6 +243,10 @@ int main(int argc, char* argv[]) {
     // resources.qrc (tema e ícones FM+) é compilado na biblioteca estática ny_ui: sem
     // isso o linker descarta o registro e :/icons/... e :/styles/... ficam vazios.
     Q_INIT_RESOURCE(resources);
+
+#if defined(Q_OS_WIN)
+    initFileLogging(argc, argv);
+#endif
 
     QApplication app(argc, argv);
     QCoreApplication::setApplicationVersion(QStringLiteral("0.2.0"));
@@ -131,6 +277,11 @@ int main(int argc, char* argv[]) {
         QStringLiteral("mobile-bind"),
         QStringLiteral("Endereço local para o servidor mobile (padrão: todas as interfaces; ex.: 127.0.0.1 para testes)."),
         QStringLiteral("endereço"));
+#if defined(Q_OS_WIN)
+    const QCommandLineOption consoleOption(
+        QStringLiteral("console"),
+        QStringLiteral("Abre uma janela de console e também escreve os logs nela."));
+#endif
     parser.addOption(backgroundOption);
     parser.addOption(headlessOption);
     parser.addOption(quitOption);
@@ -138,6 +289,9 @@ int main(int argc, char* argv[]) {
     parser.addOption(noMobileOption);
     parser.addOption(mobilePortOption);
     parser.addOption(mobileBindOption);
+#if defined(Q_OS_WIN)
+    parser.addOption(consoleOption);
+#endif
     parser.process(app);
 
     ny::ui::app::LaunchOptions options;
@@ -160,6 +314,9 @@ int main(int argc, char* argv[]) {
         const bool delivered = ny::ui::app::SingleInstance::sendToPrimary(QStringLiteral("quit"));
         qInfo().noquote() << (delivered ? "[App] instância em execução encerrando"
                                         : "[App] nenhuma instância em execução");
+#if defined(Q_OS_WIN)
+        ny::log::Logger::shutdown();
+#endif
         return 0;
     }
 
@@ -168,6 +325,9 @@ int main(int argc, char* argv[]) {
         const bool delivered = ny::ui::app::SingleInstance::sendToPrimary(QStringLiteral("pair"), 5000, &reply);
         if (!delivered) {
             qInfo().noquote() << "[App] nenhuma instância em execução; inicie o app (ex.: --background) e repita --pair";
+#if defined(Q_OS_WIN)
+            ny::log::Logger::shutdown();
+#endif
             return 1;
         }
 #if defined(Q_OS_WIN)
@@ -176,6 +336,9 @@ int main(int argc, char* argv[]) {
         const QByteArray out = reply.toUtf8() + '\n';
         fwrite(out.constData(), 1, static_cast<size_t>(out.size()), stdout);
         fflush(stdout);
+#if defined(Q_OS_WIN)
+        ny::log::Logger::shutdown();
+#endif
         return 0;
     }
 
@@ -191,6 +354,9 @@ int main(int argc, char* argv[]) {
         const bool delivered = ny::ui::app::SingleInstance::sendToPrimary(command);
         qInfo().noquote() << "[App] já existe uma instância em execução; comando" << command
                           << (delivered ? "entregue" : "não confirmado");
+#if defined(Q_OS_WIN)
+        ny::log::Logger::shutdown();
+#endif
         return 0;
     }
 
@@ -223,6 +389,7 @@ int main(int argc, char* argv[]) {
 
 #if defined(Q_OS_WIN)
     g_shutdownComplete.store(true);
+    ny::log::Logger::shutdown();
 #endif
     return exitCode;
 }

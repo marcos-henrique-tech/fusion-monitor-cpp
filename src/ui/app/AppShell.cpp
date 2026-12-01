@@ -36,9 +36,9 @@ namespace ny::ui::app {
 
 namespace {
 
-/// Build de console (Debug): a janela de console criada só para este processo fica na
-/// barra de tarefas e, se fechada, mata o app. Ela some junto com a janela principal
-/// quando o app vai para a bandeja e volta quando a janela é reaberta. Console de um
+/// Se existe um console só deste processo (ex.: --console), ele fica na barra de
+/// tarefas e, se fechado, mata o app. Ele some junto com a janela principal quando
+/// o app vai para a bandeja e volta quando a janela é reaberta. Console de um
 /// terminal (compartilhado com o shell) não é tocado.
 void setOwnConsoleVisible(bool visible) {
 #if defined(Q_OS_WIN)
