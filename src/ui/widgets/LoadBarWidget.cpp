@@ -8,6 +8,7 @@
 #include <QPainter>
 #include <algorithm>
 
+#include "app/ThemeAppearance.hpp"
 namespace ny::ui::widgets {
 
 LoadBarWidget::LoadBarWidget(QWidget* parent)
@@ -23,6 +24,8 @@ QSize LoadBarWidget::sizeHint() const        { return { 200, 18 }; }
 QSize LoadBarWidget::minimumSizeHint() const { return { 80, 14 }; }
 
 void LoadBarWidget::paintEvent(QPaintEvent*) {
+    const auto tp = ny::ui::app::themePaint();
+
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
 
@@ -32,7 +35,7 @@ void LoadBarWidget::paintEvent(QPaintEvent*) {
 
     // Track
     p.setPen(Qt::NoPen);
-    p.setBrush(QColor(0x0A, 0x18, 0x26));
+    p.setBrush(tp.track);
     p.drawRoundedRect(QRectF(0, 0, W, H), r, r);
 
     if (m_percent > 0.01f) {

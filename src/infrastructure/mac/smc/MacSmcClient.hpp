@@ -8,6 +8,7 @@
  *        Sem kext próprio, sem sudo e sem desativar o SIP.
  */
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -30,8 +31,13 @@ namespace ny::infra::mac::smc {
         MacSmcClient(const MacSmcClient&) = delete;
         MacSmcClient& operator=(const MacSmcClient&) = delete;
 
-        [[nodiscard]] bool isOpen() const noexcept { return m_open; }
+        [[nodiscard]] bool isOpen() const noexcept;
         [[nodiscard]] const std::string& status() const noexcept { return m_status; }
+
+        /// Fecha e reabre o IOConnect (ex.: depois de sleep/wake).
+        void reopen();
+        /// Reabre todos os clientes vivos deste processo.
+        static void reopenAll();
 
         /// Lê uma chave de 4 caracteres (ex.: "TC0P"). Converte tipos comuns (sp78, fpe2, flt, ui*).
         std::optional<SmcValue> read(const char* key) const;
@@ -42,11 +48,17 @@ namespace ny::infra::mac::smc {
         const std::vector<std::string>& listKeys() const;
 
     private:
+        void openUnlocked();
+        void closeUnlocked();
+        void registerInstance();
+        void unregisterInstance();
+
         bool m_open{false};
         std::string m_status;
         mutable void* m_conn{nullptr}; // io_connect_t
         mutable std::vector<std::string> m_keys;
         mutable bool m_keysLoaded{false};
+        mutable std::recursive_mutex m_mu;
     };
 
 } // namespace ny::infra::mac::smc

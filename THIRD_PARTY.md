@@ -63,3 +63,10 @@ um é obtido. Nenhum SDK proprietário é versionado neste repositório.
 ## Qt 6
 
 - Usado sob a licença LGPL-3.0 / GPL-3.0 do Qt (vinculação dinâmica).
+
+## Inter (fonte da interface)
+
+- Licença **SIL Open Font License 1.1** (Copyright 2016 The Inter Project Authors, https://github.com/rsms/inter).
+- As variantes Regular, Medium, SemiBold e Bold (TTF, Inter 4.1) são embutidas em
+  `src/ui/resources/fonts/` e registadas no arranque via `QFontDatabase`.
+- A licença completa está em `src/ui/resources/fonts/OFL.txt`.

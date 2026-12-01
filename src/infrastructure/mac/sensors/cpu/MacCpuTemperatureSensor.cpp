@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <cstring>
 #include <numeric>
+#include <chrono>
+#include <mutex>
 
 namespace ny::infra::mac::sensor {
 namespace {
@@ -26,8 +28,14 @@ namespace {
 
 
     // SMCSuperIO neste sistema aparece no IORegistry como !registered/!matched,
-    // então IOServiceGetMatchingService() retorna 0. Percorremos o plano IOService.
-    io_registry_entry_t findSuperIo() {
+    // então IOServiceGetMatchingService() retorna 0. Percorremos o plano IOService
+    // no máximo a cada 60 s e reutilizamos o nó.
+    std::mutex g_superIoMu;
+    io_registry_entry_t g_superIo{0};
+    std::chrono::steady_clock::time_point g_superIoAt{};
+    constexpr auto kSuperIoTtl = std::chrono::seconds(60);
+
+    io_registry_entry_t walkForSuperIo() {
         io_iterator_t it = 0;
         if (IORegistryCreateIterator(kIOMainPortDefault, kIOServicePlane,
                                      kIORegistryIterateRecursively, &it) != KERN_SUCCESS) {
@@ -41,7 +49,7 @@ namespace {
             IORegistryEntryGetName(entry, name);
             IOObjectGetClass(entry, cls);
             if (std::strcmp(name, "SMCSuperIO") == 0 || std::strcmp(cls, "SMCSuperIO") == 0) {
-                found = entry;   // caller releases
+                found = entry;   // caller / cache releases
                 break;
             }
             IOObjectRelease(entry);
@@ -50,8 +58,47 @@ namespace {
         return found;
     }
 
-    void appendSuperIoFans(std::vector<ny::domain::hardware::FanReading>& fans) {
-        io_registry_entry_t service = findSuperIo();
+    io_registry_entry_t cachedSuperIo(bool forceRefresh) {
+        std::lock_guard<std::mutex> lock(g_superIoMu);
+        const auto now = std::chrono::steady_clock::now();
+        const bool fresh = g_superIo != 0
+            && !forceRefresh
+            && g_superIoAt.time_since_epoch().count() != 0
+            && (now - g_superIoAt) < kSuperIoTtl;
+        if (fresh) {
+            IOObjectRetain(g_superIo);
+            return g_superIo;
+        }
+        if (g_superIo) {
+            IOObjectRelease(g_superIo);
+            g_superIo = 0;
+        }
+        g_superIo = walkForSuperIo();
+        g_superIoAt = now;
+        if (g_superIo) {
+            IOObjectRetain(g_superIo); // uma ref para o cache, outra para o chamador
+        }
+        return g_superIo;
+    }
+
+    void appendSuperIoFans(std::vector<ny::domain::hardware::FanReading>& fans, bool forceRefresh) {
+        // Com fãs SMC já preenchidos, só reconsulta o Super I/O quando o cache expirou.
+        if (!fans.empty() && !forceRefresh) {
+            std::lock_guard<std::mutex> lock(g_superIoMu);
+            const auto now = std::chrono::steady_clock::now();
+            const bool fresh = g_superIoAt.time_since_epoch().count() != 0
+                && (now - g_superIoAt) < kSuperIoTtl;
+            if (fresh || g_superIoAt.time_since_epoch().count() == 0) {
+                // Primeira vez com fãs SMC: marca o TTL para não caminhar já,
+                // e só revisita após 60 s.
+                if (g_superIoAt.time_since_epoch().count() == 0) {
+                    g_superIoAt = now;
+                }
+                return;
+            }
+            forceRefresh = true;
+        }
+        io_registry_entry_t service = cachedSuperIo(forceRefresh);
         if (!service) {
             return;
         }
@@ -110,7 +157,7 @@ namespace {
         m_fans.clear();
         m_packagePower.reset();
         if (!m_smc || !m_smc->isOpen()) {
-            appendSuperIoFans(m_fans);
+            appendSuperIoFans(m_fans, false);
             if (!m_fans.empty()) {
                 m_source = "SMC Super I/O (fãs); AppleSMC indisponível em userspace";
             } else {
@@ -206,7 +253,7 @@ namespace {
             m_fans.push_back(std::move(fan));
         }
 
-        appendSuperIoFans(m_fans);
+        appendSuperIoFans(m_fans, false);
 
         if (m_average > 0.0 && !m_fans.empty()) {
             m_source = "SMC + Super I/O (IORegistry)";

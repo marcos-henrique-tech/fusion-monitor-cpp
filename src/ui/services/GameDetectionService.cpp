@@ -17,6 +17,10 @@
 #include <QStandardPaths>
 #include <QtGlobal>
 
+#if defined(__APPLE__)
+#include "mac/MacProcessProbe.hpp"
+#endif
+
 #if defined(_WIN32)
 #include <windows.h>
 #include <psapi.h>
@@ -270,23 +274,15 @@ std::optional<ActiveWindowInfo> detectActiveWindowInfo() {
     info.executablePath = QFileInfo(QStringLiteral("/proc/%1/exe").arg(info.processId)).symLinkTarget();
     return info.processId > 0 ? std::optional<ActiveWindowInfo>(info) : std::nullopt;
 #elif defined(__APPLE__)
-    const QString output = runProcessOutput(
-        QStringLiteral("/usr/bin/osascript"),
-        { QStringLiteral("-e"), QStringLiteral("tell application \"System Events\" to get unix id of first application process whose frontmost is true") }
-    );
-    bool ok = false;
-    const qint64 pid = output.toLongLong(&ok);
-    if (!ok || pid <= 0) {
+    const auto front = ny::ui::services::mac::frontmostApplication();
+    if (!front || front->processId <= 0) {
         return std::nullopt;
     }
-
     ActiveWindowInfo info;
-    info.processId = pid;
-    info.title = runProcessOutput(
-        QStringLiteral("/usr/bin/osascript"),
-        { QStringLiteral("-e"), QStringLiteral("tell application \"System Events\" to get name of first application process whose frontmost is true") }
-    );
-    info.executablePath = runProcessOutput(QStringLiteral("/bin/ps"), { QStringLiteral("-p"), QString::number(pid), QStringLiteral("-o"), QStringLiteral("comm=") });
+    info.processId = front->processId;
+    info.title = front->name;
+    info.executablePath = front->executablePath;
+    info.fullscreen = front->fullscreen;
     return info;
 #elif defined(_WIN32)
     const HWND foregroundWindow = GetForegroundWindow();
@@ -667,40 +663,12 @@ GameDetectionService::DetectionState GameDetectionService::detectGameProcess() c
     Candidate bestCandidate{};
     bestCandidate.state.indexedInstalledGames = catalog.indexedGames;
     const qint64 currentPid = QCoreApplication::applicationPid();
-
-    QProcess process;
-    process.start(
-        QStringLiteral("/bin/ps"),
-        { QStringLiteral("-axo"), QStringLiteral("pid=,comm=,rss=,command=") }
-    );
-    if (!process.waitForFinished(1200)) {
-        return {};
+    const auto processes = ny::ui::services::mac::listProcesses(currentPid);
+    for (const auto& proc : processes) {
+        const QString cmdline = proc.executablePath;
+        considerCandidate(bestCandidate, proc.processName, proc.executablePath, cmdline,
+                          proc.processId, proc.rssKb, activeWindowInfo, catalog, m_lastGpuUsagePercent);
     }
-
-    const QString output = QString::fromUtf8(process.readAllStandardOutput());
-    const QStringList lines = output.split('\n', Qt::SkipEmptyParts);
-    static const QRegularExpression lineRe(QStringLiteral(R"(^\s*(\d+)\s+(\S+)\s+(\d+)\s+(.*)$)"));
-
-    for (const QString& line : lines) {
-        const auto match = lineRe.match(line);
-        if (!match.hasMatch()) {
-            continue;
-        }
-
-        bool pidOk = false;
-        const qint64 pid = match.captured(1).toLongLong(&pidOk);
-        if (!pidOk || pid <= 0 || pid == currentPid) {
-            continue;
-        }
-
-        const QString executablePath = match.captured(2).trimmed();
-        const QString processName = QFileInfo(executablePath).fileName();
-        const qint64 rssKb = match.captured(3).toLongLong();
-        const QString cmdline = match.captured(4).trimmed();
-
-        considerCandidate(bestCandidate, processName, executablePath, cmdline, pid, rssKb, activeWindowInfo, catalog, m_lastGpuUsagePercent);
-    }
-
     return bestCandidate.state;
 #elif defined(_WIN32)
     Candidate bestCandidate{};

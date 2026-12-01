@@ -154,8 +154,11 @@ ws://<host>:<port>/nyfm
 - Somente frames de **texto** (UTF-8 válido). Frame binário → close `1003`; UTF-8
   inválido → `1007`; mensagem > 64 KiB → `1009`. Frames do cliente devem ser
   mascarados (todas as bibliotecas fazem isso).
-- O servidor envia **ping de controle** WebSocket a cada 15 s; sem nenhum tráfego do
-  cliente por 45 s a conexão é derrubada. As bibliotecas respondem pong automaticamente.
+- O servidor envia um **`ping` JSON** da aplicação a cada 15 s (e responde `pong` ao
+  `ping` do cliente). Não envia frames de controle RFC 6455 (opcode 0x9): alguns
+  clientes antigos (Android 4.x) encerram a ligação ao recebê-los. Sem nenhum tráfego
+  do cliente por 45 s a conexão é derrubada; o envio de snapshots também conta como
+  atividade do lado do servidor.
 - Cliente lento: se mais de 512 KiB estiverem pendentes de envio para um cliente, os
   snapshots novos são **descartados** para ele (o `seq` pula) até ele voltar a ler.
 

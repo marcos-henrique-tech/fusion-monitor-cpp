@@ -50,16 +50,22 @@ conectar, autorize o app no firewall do macOS você mesmo.
 
 ## Início no login (opcional)
 
-Para subir o app em segundo plano no login deste usuário (sem sudo):
+No macOS 13+ (incluindo o Tahoe), use a opção **Iniciar ao entrar no login** no
+menu da barra de menus do app. Isso registra um Login Item via `SMAppService`
+(integra-se a Ajustes do Sistema > Geral > Itens de Login). Na primeira vez o
+sistema pode pedir confirmação.
+
+No macOS 12, ou se o app estiver a correr fora de um `.app` (build de desenvolvimento),
+o mesmo item cai num LaunchAgent do utilizador (`~/Library/LaunchAgents/com.nyfari.NyFusionMonitor.plist`),
+sem sudo.
+
+Para remover pela linha de comando:
 
 ```bash
-cp "/Applications/NyFusion Monitor.app/Contents/Resources/com.nyfari.NyFusionMonitor.plist" \
-   ~/Library/LaunchAgents/
-launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.nyfari.NyFusionMonitor.plist
+"/Applications/NyFusion Monitor.app/Contents/MacOS/NyFusionMonitor" --unregister-login-item
 ```
 
-Para desativar: `launchctl bootout "gui/$(id -u)" ~/Library/LaunchAgents/com.nyfari.NyFusionMonitor.plist`
-e apague o plist. O `uninstall.sh` também remove esse agente.
+O `uninstall.sh` chama essa opção antes de apagar o `.app`.
 
 ## Desinstalação
 
@@ -69,8 +75,8 @@ bash "/Applications/NyFusion Monitor.app/Contents/Resources/uninstall.sh"
 bash /Volumes/NyFusion\ Monitor/uninstall.sh
 ```
 
-Isso encerra o app (`--quit`), apaga `/Applications/NyFusion Monitor.app` e tira o
-LaunchAgent, se existir. Logs (`~/Library/Logs/Nyfari/NyFusionMonitor`) e
+Isso encerra o app (`--quit`), remove o item de login (`SMAppService` ou LaunchAgent),
+e apaga `/Applications/NyFusion Monitor.app`. Logs (`~/Library/Logs/Nyfari/NyFusionMonitor`) e
 preferências (`~/Library/Preferences/com.Nyfari.NyFusionMonitor.plist`) só são
 apagados com `--remove-data`.
 
@@ -78,6 +84,7 @@ apagados com `--remove-data`.
 
 - **Frequência da CPU**: `hw.cpufrequency` é só o nominal. A frequência
   exibida é uma estimativa por laço curto de instruções (rotulada na origem),
+  no máximo a cada 5 s e só com a janela visível ou um cliente mobile ativo,
   limitada aos rácios XCPM (neste Xeon, 800–3100 MHz). Não é o rácio instantâneo
   do kernel (isso exigiria IOReport privilegiado / MSR).
 - **Temperatura e consumo da CPU**: lidos do AppleSMC/VirtualSMC em userspace
@@ -90,7 +97,7 @@ apagados com `--remove-data`.
   permanente no Hackintosh seria via `device-properties` no OpenCore
   (`PP_PhmSoftPowerPlayTable`), com backup da EFI — o app não altera a EFI.
 - **FPS**: ScreenCaptureKit conta quadros da janela em primeiro plano (jogos/
-  apps 3D, com lista de bloqueio). Exige permissão de Gravação da Tela.
+  apps 3D, com lista de bloqueio). A permissão de Gravação da Tela só é pedida quando há um jogo/alvo elegível.
   Limitado ao refresh do compositor; não injeta código e não identifica D3D/VK.
 - **mDNS**: anunciado via Bonjour (`_nyfusion._tcp`). Alternativa: QR ou IP.
 

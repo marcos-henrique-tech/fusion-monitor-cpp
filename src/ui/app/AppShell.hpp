@@ -23,8 +23,10 @@
 
 #include "remote/MobileServer.hpp"
 
+class QAction;
 class QMenu;
 class QSystemTrayIcon;
+class QTimer;
 
 namespace ny::ui::qt {
 class MainWindow;
@@ -35,6 +37,12 @@ namespace ny::ui::app {
 
 class MonitorRuntime;
 class ShellThemeWatcher;
+
+#if defined(Q_OS_MACOS)
+namespace mac {
+class MacAppIntegration;
+}
+#endif
 
 struct LaunchOptions final {
     bool background{false};   ///< inicia sem janela, só na bandeja
@@ -66,8 +74,17 @@ private:
     void setupTray();
     void updateTrayToolTip();
     void applyIcons();                ///< troca a variante da logo quando o tema muda
-    static void applyTheme();
     void showCloseToTrayHintOnce();   ///< balão da primeira vez que a janela vai pra bandeja
+    void setWindowLiveConsumer(bool live);
+
+#if defined(Q_OS_MACOS)
+    void setupMacIntegration();
+    void onMacReopen();
+    void onMacDockReopen();
+    void scheduleMacRecover();
+    void onMacWakeOrNetwork();
+    void syncLoginItemAction();
+#endif
 
     LaunchOptions m_options;
     std::unique_ptr<MonitorRuntime>       m_runtime;
@@ -78,6 +95,12 @@ private:
     std::unique_ptr<ny::ui::qt::MainWindow> m_window;
     QString                               m_trayToolTip;
     ShellThemeWatcher*                    m_themeWatcher{nullptr};
+    bool                                  m_windowLiveConsumer{false};
+#if defined(Q_OS_MACOS)
+    mac::MacAppIntegration*               m_macIntegration{nullptr};
+    QTimer*                               m_macRecoverTimer{nullptr};
+    QAction*                              m_loginItemAction{nullptr};
+#endif
 };
 
 } // namespace ny::ui::app

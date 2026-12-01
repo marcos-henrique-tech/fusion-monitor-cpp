@@ -22,6 +22,7 @@ done
 if [[ -x "$APP/Contents/MacOS/NyFusionMonitor" ]]; then
     "$APP/Contents/MacOS/NyFusionMonitor" --quit >/dev/null 2>&1 || true
     sleep 1
+    "$APP/Contents/MacOS/NyFusionMonitor" --unregister-login-item >/dev/null 2>&1 || true
 fi
 # Encerra qualquer instância remanescente (Debug, outro caminho, etc.).
 if command -v pgrep >/dev/null 2>&1; then

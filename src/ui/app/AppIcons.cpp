@@ -4,6 +4,7 @@
  * @date 29/11/2026
  */
 #include "AppIcons.hpp"
+#include "ThemeAppearance.hpp"
 
 #include <QGuiApplication>
 #include <QSettings>
@@ -21,12 +22,7 @@ ShellTheme AppIcons::systemShellTheme() {
         ? ShellTheme::Light
         : ShellTheme::Dark;
 #else
-#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
-    if (QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light) {
-        return ShellTheme::Light;
-    }
-#endif
-    return ShellTheme::Dark;
+    return isLightAppearance() ? ShellTheme::Light : ShellTheme::Dark;
 #endif
 }
 
@@ -40,6 +36,20 @@ QIcon AppIcons::appIcon(const ShellTheme theme) {
         icon.addFile(QStringLiteral(":/icons/fm-tile-%1-%2.png").arg(variant).arg(size), QSize(size, size));
     }
     return icon;
+}
+
+QIcon AppIcons::menuBarIcon(const ShellTheme theme) {
+#if defined(Q_OS_MACOS)
+    Q_UNUSED(theme);
+    QIcon icon;
+    for (const int size : {16, 20, 24, 32, 64}) {
+        icon.addFile(QStringLiteral(":/icons/fm-menubar-%1.png").arg(size), QSize(size, size));
+    }
+    icon.setIsMask(true);
+    return icon;
+#else
+    return appIcon(theme);
+#endif
 }
 
 ShellThemeWatcher::ShellThemeWatcher(QObject* parent)
@@ -65,6 +75,12 @@ void ShellThemeWatcher::reevaluate() {
         m_theme = theme;
         emit themeChanged(theme);
     }
+#if defined(Q_OS_MACOS)
+    // Mesmo se o ícone (dark/light tiles) não mudar, o QSS Sistema deve acompanhar o macOS.
+    if (appearanceMode() == AppearanceMode::System) {
+        applyAppearanceStyleSheet();
+    }
+#endif
 }
 
 } // namespace ny::ui::app

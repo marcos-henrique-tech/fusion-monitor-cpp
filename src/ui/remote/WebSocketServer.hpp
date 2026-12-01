@@ -38,7 +38,7 @@ public:
         qint64 maxMessageBytes{64 * 1024};     ///< mensagem do cliente (após remontar fragmentos)
         int    maxHeaderBytes{8 * 1024};
         int    handshakeTimeoutMs{5000};
-        int    pingIntervalMs{15000};          ///< ping de controle do servidor
+        int    pingIntervalMs{15000};          ///< intervalo do timer de liveness (sem ping RFC proativo)
         int    idleTimeoutMs{45000};           ///< sem nenhum tráfego do cliente → derruba
         qint64 maxPendingWriteBytes{512 * 1024}; ///< cliente lento: descarta mensagens novas
     };

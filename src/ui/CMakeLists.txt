@@ -10,6 +10,8 @@ add_library(ny_ui STATIC
         app/SingleInstance.hpp
         app/AppIcons.cpp
         app/AppIcons.hpp
+        app/ThemeAppearance.cpp
+        app/ThemeAppearance.hpp
 
         # Services & ViewModel (backend bridge)
         services/HardwareBackendService.cpp
@@ -144,4 +146,26 @@ if (UNIX AND NOT APPLE)
     else ()
         message(WARNING "[ny_ui] libxcb-present não encontrado – FPS via XCB Present desativado")
     endif ()
+endif ()
+
+if (APPLE)
+    enable_language(OBJCXX)
+    set(NY_UI_MAC_MM
+            app/mac/MacAppIntegration.mm
+            app/mac/MacLoginItem.mm
+            services/mac/MacProcessProbe.mm
+    )
+    set_source_files_properties(${NY_UI_MAC_MM} PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+    target_sources(ny_ui PRIVATE
+            app/mac/MacAppIntegration.hpp
+            app/mac/MacLoginItem.hpp
+            services/mac/MacProcessProbe.hpp
+            ${NY_UI_MAC_MM}
+    )
+    target_link_libraries(ny_ui PUBLIC
+            "-framework AppKit"
+            "-framework ServiceManagement"
+            "-framework Network"
+            "-framework CoreGraphics"
+    )
 endif ()

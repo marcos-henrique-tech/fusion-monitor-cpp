@@ -8,10 +8,14 @@
 #include <algorithm>
 #include <cstring>
 #include <cmath>
+#include <mutex>
+#include <vector>
 
 namespace ny::infra::mac::smc {
 namespace {
 
+    std::mutex g_instancesMu;
+    std::vector<MacSmcClient*> g_instances;
 
     constexpr uint32_t kKernelIndexSmc = 2;
     constexpr uint8_t kSmcReadBytes = 5;
@@ -147,7 +151,18 @@ namespace {
 
 } // namespace
 
-    MacSmcClient::MacSmcClient() {
+    void MacSmcClient::registerInstance() {
+        std::lock_guard<std::mutex> lock(g_instancesMu);
+        g_instances.push_back(this);
+    }
+
+    void MacSmcClient::unregisterInstance() {
+        std::lock_guard<std::mutex> lock(g_instancesMu);
+        g_instances.erase(std::remove(g_instances.begin(), g_instances.end(), this), g_instances.end());
+    }
+
+    void MacSmcClient::openUnlocked() {
+        closeUnlocked();
         io_service_t service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"));
         if (!service) {
             m_status = "AppleSMC ausente";
@@ -162,10 +177,12 @@ namespace {
         }
         m_conn = reinterpret_cast<void*>(static_cast<uintptr_t>(conn));
         m_open = true;
+        m_keysLoaded = false;
+        m_keys.clear();
         m_status = "AppleSMC aberto (VirtualSMC/AppleSMC userspace)";
     }
 
-    MacSmcClient::~MacSmcClient() {
+    void MacSmcClient::closeUnlocked() {
         if (m_open && m_conn) {
             IOServiceClose(static_cast<io_connect_t>(reinterpret_cast<uintptr_t>(m_conn)));
             m_conn = nullptr;
@@ -173,7 +190,38 @@ namespace {
         }
     }
 
+    MacSmcClient::MacSmcClient() {
+        openUnlocked();
+        registerInstance();
+    }
+
+    MacSmcClient::~MacSmcClient() {
+        unregisterInstance();
+        std::lock_guard<std::recursive_mutex> lock(m_mu);
+        closeUnlocked();
+    }
+
+    bool MacSmcClient::isOpen() const noexcept {
+        std::lock_guard<std::recursive_mutex> lock(m_mu);
+        return m_open;
+    }
+
+    void MacSmcClient::reopen() {
+        std::lock_guard<std::recursive_mutex> lock(m_mu);
+        openUnlocked();
+    }
+
+    void MacSmcClient::reopenAll() {
+        std::lock_guard<std::mutex> lock(g_instancesMu);
+        for (MacSmcClient* client : g_instances) {
+            if (client) {
+                client->reopen();
+            }
+        }
+    }
+
     std::optional<SmcValue> MacSmcClient::read(const char* key) const {
+        std::lock_guard<std::recursive_mutex> lock(m_mu);
         if (!m_open || !m_conn || !key) {
             return std::nullopt;
         }
@@ -211,6 +259,7 @@ namespace {
     }
 
     const std::vector<std::string>& MacSmcClient::listKeys() const {
+        std::lock_guard<std::recursive_mutex> lock(m_mu);
         if (m_keysLoaded) {
             return m_keys;
         }

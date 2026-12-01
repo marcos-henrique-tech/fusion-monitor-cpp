@@ -17,6 +17,9 @@
 
 #include "app/AppShell.hpp"
 #include "app/SingleInstance.hpp"
+#if defined(Q_OS_MACOS)
+#include "app/mac/MacLoginItem.hpp"
+#endif
 #include "ny_version.hpp"
 #if defined(Q_OS_WIN)
 #include "windows/lowlevel/PawnIoBackend.hpp"
@@ -328,7 +331,11 @@ int main(int argc, char* argv[]) {
 #endif
     parser.addOption(backgroundOption);
     parser.addOption(headlessOption);
+    const QCommandLineOption unregisterLoginOption(
+        QStringLiteral("unregister-login-item"),
+        QStringLiteral("Remove o item de login (SMAppService / LaunchAgent) e sai."));
     parser.addOption(quitOption);
+    parser.addOption(unregisterLoginOption);
     parser.addOption(pairOption);
     parser.addOption(noMobileOption);
     parser.addOption(mobilePortOption);
@@ -338,6 +345,20 @@ int main(int argc, char* argv[]) {
     parser.addOption(probePawnIoOption);
 #endif
     parser.process(app);
+
+#if defined(Q_OS_MACOS)
+    if (parser.isSet(unregisterLoginOption)) {
+        QString error;
+        const bool ok = ny::ui::app::mac::MacLoginItem::setEnabled(false, &error);
+        if (!ok) {
+            qWarning().noquote() << "[App] falha ao remover o item de login:" << error;
+            return 1;
+        }
+        qInfo().noquote() << "[App] item de login removido.";
+        return 0;
+    }
+#endif
+
 
 #if defined(Q_OS_WIN)
     if (parser.isSet(probePawnIoOption)) {

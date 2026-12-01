@@ -52,11 +52,61 @@ struct MacFrameMetricsBackend::Impl {
     dispatch_queue_t queue{nil};
     std::uint32_t streamPid{0};
     bool starting{false};
+    bool permissionRequested{false};
 };
 
 static std::string nsToStd(NSString* s) {
     if (!s) return {};
     return std::string([s UTF8String] ?: "");
+}
+
+
+static CGFloat displayMaxY() {
+    CGFloat maxY = 0;
+    for (NSScreen* s in [NSScreen screens]) {
+        maxY = std::max(maxY, NSMaxY(s.frame));
+    }
+    return maxY;
+}
+
+static NSRect cocoaRectFromCG(CGRect r) {
+    return NSMakeRect(r.origin.x, displayMaxY() - r.origin.y - r.size.height,
+                      r.size.width, r.size.height);
+}
+
+static NSScreen* screenContainingCocoaRect(NSRect cocoa) {
+    NSScreen* best = [NSScreen mainScreen];
+    CGFloat bestArea = 0;
+    for (NSScreen* s in [NSScreen screens]) {
+        const NSRect inter = NSIntersectionRect(s.frame, cocoa);
+        const CGFloat area = inter.size.width * inter.size.height;
+        if (area > bestArea) {
+            bestArea = area;
+            best = s;
+        }
+    }
+    return best;
+}
+
+static int refreshRateHzForScreen(NSScreen* screen) {
+    int hz = 60;
+    if (screen) {
+        const NSInteger maxFps = screen.maximumFramesPerSecond;
+        if (maxFps >= 30) {
+            hz = static_cast<int>(maxFps);
+        }
+    }
+    if (hz < 30) hz = 60;
+    if (hz > 360) hz = 360;
+    return hz;
+}
+
+static CGDirectDisplayID displayIdForScreen(NSScreen* screen) {
+    if (!screen) {
+        return 0;
+    }
+    NSNumber* n = screen.deviceDescription[@"NSScreenNumber"];
+    return n ? n.unsignedIntValue : 0;
 }
 
 static bool ourProcess(const std::string& name, const std::string& bundle) {
@@ -119,22 +169,16 @@ bool MacFrameMetricsBackend::start() {
         return true;
     }
     if (@available(macOS 12.3, *)) {
-        const bool granted = CGPreflightScreenCaptureAccess();
-        if (!granted) {
-            // Dispara o diálogo do sistema; o Marcos precisa autorizar em
-            // Ajustes > Privacidade e Segurança > Gravação da Tela.
-            CGRequestScreenCaptureAccess();
-            if (!CGPreflightScreenCaptureAccess()) {
-                m_state = FrameBackendState::AccessDenied;
-                m_status = "precisa da permissão de Gravação da Tela "
-                           "(Ajustes do Sistema > Privacidade e Segurança > Gravação da Tela). "
-                           "Autorize o NyFusion Monitor e volte a abrir o app.";
-                return false;
-            }
+        // Não pede a permissão aqui: o diálogo só aparece quando houver um
+        // alvo elegível em sample() (jogo / tela cheia / allowlist).
+        if (CGPreflightScreenCaptureAccess()) {
+            m_state = FrameBackendState::Running;
+            m_status = "captura pronta (ScreenCaptureKit); à espera de um jogo/app 3D em primeiro plano";
+        } else {
+            m_state = FrameBackendState::Running;
+            m_status = "à espera de um jogo/app 3D; a permissão de Gravação da Tela "
+                       "será pedida quando houver um alvo elegível";
         }
-        m_state = FrameBackendState::Running;
-        m_status = "captura pronta (ScreenCaptureKit); à espera de um jogo/app 3D em primeiro plano";
-        // Escolhe o alvo já no start (o sample() também reavalia).
         return true;
     }
     m_state = FrameBackendState::Unavailable;
@@ -202,7 +246,8 @@ std::optional<FrameMetricsSample> MacFrameMetricsBackend::sample() {
         FrameTargetPolicy policy;
         {
             std::lock_guard<std::mutex> lock(m_mu);
-            if (m_state != FrameBackendState::Running) {
+            if (m_state != FrameBackendState::Running
+                && m_state != FrameBackendState::AccessDenied) {
                 return std::nullopt;
             }
             requested = m_requestedPid;
@@ -227,8 +272,6 @@ std::optional<FrameMetricsSample> MacFrameMetricsBackend::sample() {
             CFArrayRef list = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
             if (list) {
                 const CFIndex n = CFArrayGetCount(list);
-                NSScreen* screen = [NSScreen mainScreen];
-                const NSRect sv = screen ? screen.frame : NSMakeRect(0, 0, 0, 0);
                 for (CFIndex i = 0; i < n; ++i) {
                     CFDictionaryRef d = static_cast<CFDictionaryRef>(CFArrayGetValueAtIndex(list, i));
                     CFNumberRef owner = static_cast<CFNumberRef>(CFDictionaryGetValue(d, kCGWindowOwnerPID));
@@ -239,9 +282,12 @@ std::optional<FrameMetricsSample> MacFrameMetricsBackend::sample() {
                     if (!b) continue;
                     CGRect r{};
                     CGRectMakeWithDictionaryRepresentation(b, &r);
+                    NSScreen* screen = screenContainingCocoaRect(cocoaRectFromCG(r));
+                    const NSRect sv = screen ? screen.frame : NSMakeRect(0, 0, 0, 0);
+                    const NSRect cocoa = cocoaRectFromCG(r);
                     if (sv.size.width > 0 && sv.size.height > 0
-                        && r.size.width >= sv.size.width * 0.95
-                        && r.size.height >= sv.size.height * 0.90) {
+                        && cocoa.size.width >= sv.size.width * 0.95
+                        && cocoa.size.height >= sv.size.height * 0.90) {
                         fullscreen = true;
                         break;
                     }
@@ -285,6 +331,37 @@ std::optional<FrameMetricsSample> MacFrameMetricsBackend::sample() {
             [toStop stopCaptureWithCompletionHandler:^(__unused NSError* error) {}];
         }
 
+        if (eligible && wantPid != 0) {
+            if (@available(macOS 12.3, *)) {
+                if (!CGPreflightScreenCaptureAccess()) {
+                    bool shouldAsk = false;
+                    {
+                        std::lock_guard<std::mutex> lock(m_mu);
+                        shouldAsk = m_impl && !m_impl->permissionRequested;
+                        if (shouldAsk) m_impl->permissionRequested = true;
+                    }
+                    if (shouldAsk) {
+                        CGRequestScreenCaptureAccess();
+                    }
+                    if (!CGPreflightScreenCaptureAccess()) {
+                        std::lock_guard<std::mutex> lock(m_mu);
+                        m_state = FrameBackendState::AccessDenied;
+                        m_status = "precisa da permissão de Gravação da Tela "
+                                   "(Ajustes do Sistema > Privacidade e Segurança > Gravação da Tela). "
+                                   "Autorize o NyFusion Monitor e volte a abrir o app.";
+                        return std::nullopt;
+                    }
+                    std::lock_guard<std::mutex> lock(m_mu);
+                    m_state = FrameBackendState::Running;
+                    m_status = "captura pronta (ScreenCaptureKit); permissão concedida";
+                } else if (m_state == FrameBackendState::AccessDenied) {
+                    std::lock_guard<std::mutex> lock(m_mu);
+                    m_state = FrameBackendState::Running;
+                    m_status = "captura pronta (ScreenCaptureKit); permissão concedida";
+                }
+            }
+        }
+
         bool needStart = false;
         {
             std::lock_guard<std::mutex> lock(m_mu);
@@ -307,9 +384,28 @@ std::optional<FrameMetricsSample> MacFrameMetricsBackend::sample() {
                         target = w;
                     }
                 }
+                NSScreen* targetScreen = nil;
+                if (target) {
+                    targetScreen = screenContainingCocoaRect(target.frame);
+                }
+                if (!targetScreen) {
+                    targetScreen = [NSScreen mainScreen];
+                }
+                const int refreshHz = refreshRateHzForScreen(targetScreen);
+                const CGDirectDisplayID wantDisplay = displayIdForScreen(targetScreen);
+                SCDisplay* matchedDisplay = nil;
+                for (SCDisplay* d in content.displays) {
+                    if (d.displayID == wantDisplay) {
+                        matchedDisplay = d;
+                        break;
+                    }
+                }
                 SCContentFilter* filter = nil;
                 if (target) {
                     filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:target];
+                } else if (matchedDisplay) {
+                    filter = [[SCContentFilter alloc] initWithDisplay:matchedDisplay
+                                                     excludingWindows:@[]];
                 } else if (content.displays.count > 0) {
                     filter = [[SCContentFilter alloc] initWithDisplay:content.displays.firstObject
                                                      excludingWindows:@[]];
@@ -320,7 +416,7 @@ std::optional<FrameMetricsSample> MacFrameMetricsBackend::sample() {
                 cfg.height = 16;
                 cfg.showsCursor = NO;
                 cfg.queueDepth = 8;
-                cfg.minimumFrameInterval = CMTimeMake(1, 240); // não limitar abaixo de 240 Hz
+                cfg.minimumFrameInterval = CMTimeMake(1, refreshHz);
                 cfg.pixelFormat = kCVPixelFormatType_32BGRA;
                 NSError* addErr = nil;
                 SCStream* stream = [[SCStream alloc] initWithFilter:filter configuration:cfg delegate:m_impl->sink];

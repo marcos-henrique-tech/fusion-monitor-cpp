@@ -1,8 +1,14 @@
 <RCC>
     <qresource prefix="/styles">
         <file alias="theme.qss">qt/theme.qss</file>
+        <file alias="theme-light.qss">qt/theme-light.qss</file>
     </qresource>
     <qresource prefix="/icons">
+        <file alias="fm-menubar-16.png">resources/icons/fm-menubar-16.png</file>
+        <file alias="fm-menubar-20.png">resources/icons/fm-menubar-20.png</file>
+        <file alias="fm-menubar-24.png">resources/icons/fm-menubar-24.png</file>
+        <file alias="fm-menubar-32.png">resources/icons/fm-menubar-32.png</file>
+        <file alias="fm-menubar-64.png">resources/icons/fm-menubar-64.png</file>
         <file alias="fm-glyph-16.png">resources/icons/fm-glyph-16.png</file>
         <file alias="fm-glyph-20.png">resources/icons/fm-glyph-20.png</file>
         <file alias="fm-glyph-24.png">resources/icons/fm-glyph-24.png</file>
@@ -18,5 +24,11 @@
         <file alias="fm-tile-light-40.png">resources/icons/fm-tile-light-40.png</file>
         <file alias="fm-tile-light-48.png">resources/icons/fm-tile-light-48.png</file>
         <file alias="fm-tile-light-64.png">resources/icons/fm-tile-light-64.png</file>
+    </qresource>
+    <qresource prefix="/fonts">
+        <file alias="Inter-Regular.ttf">resources/fonts/Inter-Regular.ttf</file>
+        <file alias="Inter-Medium.ttf">resources/fonts/Inter-Medium.ttf</file>
+        <file alias="Inter-SemiBold.ttf">resources/fonts/Inter-SemiBold.ttf</file>
+        <file alias="Inter-Bold.ttf">resources/fonts/Inter-Bold.ttf</file>
     </qresource>
 </RCC>

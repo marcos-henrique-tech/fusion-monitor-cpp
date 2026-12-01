@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "app/ThemeAppearance.hpp"
 namespace ny::ui::widgets {
 
 namespace {
@@ -208,6 +209,8 @@ QSize LineAreaChartWidget::minimumSizeHint() const { return m_minimumSizeHint; }
 
 void LineAreaChartWidget::paintEvent(QPaintEvent*)
 {
+    const auto tp = ny::ui::app::themePaint();
+
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setRenderHint(QPainter::TextAntialiasing, true);
@@ -218,10 +221,10 @@ void LineAreaChartWidget::paintEvent(QPaintEvent*)
 
     if (m_roundedBackground) {
         p.setPen(Qt::NoPen);
-        p.setBrush(QColor(0x08, 0x12, 0x1E));
+        p.setBrush(tp.surface);
         p.drawRoundedRect(QRectF(0, 0, W, H), 4.0, 4.0);
     } else {
-        p.fillRect(rect(), QColor(0x0A, 0x14, 0x20));
+        p.fillRect(rect(), tp.surface);
     }
 
     const float titleOffset = m_showTitle ? m_titleHeight : 0.0f;
@@ -233,7 +236,7 @@ void LineAreaChartWidget::paintEvent(QPaintEvent*)
     );
 
     if (m_showTitle && !m_title.isEmpty()) {
-        p.setPen(QPen(QColor(0x14, 0x24, 0x38), 1));
+        p.setPen(QPen(tp.grid, 1));
         p.drawLine(QPointF(m_marginLeft * 0.6f, m_titleHeight - 3.0f), QPointF(W - m_marginRight, m_titleHeight - 3.0f));
 
         QColor dotGlow = m_color;
@@ -250,7 +253,7 @@ void LineAreaChartWidget::paintEvent(QPaintEvent*)
         tf.setBold(true);
         tf.setLetterSpacing(QFont::AbsoluteSpacing, 1.0);
         p.setFont(tf);
-        p.setPen(QColor(0x80, 0x9A, 0xB2));
+        p.setPen(tp.secondaryText);
         p.drawText(
             QRectF(m_marginLeft, 0, plotRect.width() * 0.75f, m_titleHeight - 2.0f),
             Qt::AlignVCenter | Qt::AlignLeft,
@@ -259,7 +262,7 @@ void LineAreaChartWidget::paintEvent(QPaintEvent*)
     }
 
     if (m_data.size() < 2) {
-        p.setPen(QColor(0x28, 0x40, 0x54));
+        p.setPen(tp.hairline);
         p.drawText(plotRect, Qt::AlignCenter, m_showTitle ? "Aguardando dados..." : "?");
         return;
     }
@@ -287,7 +290,7 @@ void LineAreaChartWidget::paintEvent(QPaintEvent*)
         gf.setPixelSize(qMax(7, static_cast<int>(H * 0.028)));
         p.setFont(gf);
 
-        p.setPen(QPen(QColor(0x16, 0x28, 0x3A), 1));
+        p.setPen(QPen(tp.grid, 1));
         p.drawLine(QPointF(plotRect.left(), plotRect.top()), QPointF(plotRect.left(), plotRect.bottom()));
 
         for (int gi = 1; gi <= 4; ++gi) {
@@ -295,10 +298,10 @@ void LineAreaChartWidget::paintEvent(QPaintEvent*)
             const float y = static_cast<float>(plotRect.bottom()) - frac * static_cast<float>(plotRect.height());
             const float val = rangeMin + frac * (rangeMax - rangeMin);
 
-            p.setPen(QPen(QColor(0x14, 0x26, 0x38), 1, Qt::DashLine));
+            p.setPen(QPen(tp.grid, 1, Qt::DashLine));
             p.drawLine(QPointF(plotRect.left() + 1.0f, y), QPointF(plotRect.right(), y));
 
-            p.setPen(QColor(0x3E, 0x5A, 0x72));
+            p.setPen(tp.mutedText);
             p.drawText(
                 QRectF(0, y - 9.0f, m_marginLeft - 6.0f, 18.0f),
                 Qt::AlignRight | Qt::AlignVCenter,
@@ -340,7 +343,7 @@ void LineAreaChartWidget::paintEvent(QPaintEvent*)
         const float py = qMax(static_cast<float>(plotRect.top()) + 2.0f,
                               static_cast<float>(lastPt.y()) - th - 3.0f);
 
-        QColor bg(0x0A, 0x14, 0x20, 210);
+        QColor bg = tp.surface; bg.setAlpha(210);
         p.setBrush(bg);
         p.setPen(Qt::NoPen);
         p.drawRoundedRect(QRectF(px, py, tw, th), 3, 3);

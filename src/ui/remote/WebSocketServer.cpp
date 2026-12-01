@@ -345,6 +345,7 @@ bool WebSocketServer::sendText(const quint64 clientId, const QByteArray& utf8) {
         return false;   // cliente não está lendo: descarta em vez de acumular memória
     }
     sendFrame(*it, kOpText, utf8);
+    it->lastSeen.restart();
     return true;
 }
 
@@ -398,7 +399,11 @@ void WebSocketServer::onHeartbeat() {
             it->socket->abort();
             continue;
         }
-        sendFrame(*it, kOpPing, QByteArray());
+        // Não envia ping de controle RFC 6455 de forma proativa: clientes antigos
+        // (ex.: Android 4.2 / HP 7.1) encerram a ligação ao receber um frame 0x9,
+        // o que coincidia com o ciclo de ~15 s. A liveness vem do tráfego da
+        // aplicação (e de lastSeen atualizado em sendText). O timeout de idle
+        // continua a derrubar ligações mortas.
     }
 }
 
