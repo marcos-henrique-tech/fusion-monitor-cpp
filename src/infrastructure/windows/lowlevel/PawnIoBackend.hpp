@@ -75,6 +75,8 @@ namespace ny::infra::windows::lowlevel {
 
         /// Versão instalada (registro do desinstalador), ou "" se não instalado.
         static std::string installedVersion();
+        /// Relatório passo a passo (device, módulo, MSR). Também escreve no log.
+        [[nodiscard]] std::string diagnose();
 
     private:
         bool initMsr(const std::filesystem::path& moduleDir, std::string& note);

@@ -96,6 +96,8 @@ brazilianportuguese.PawnIOAlready=PawnIO já está instalado neste computador; o
 brazilianportuguese.PawnIOPerUser=A instalação só para este usuário não instala o driver PawnIO (é preciso administrador). Para temperatura da CPU, instale o PawnIO à parte (https://pawnio.eu) ou execute este instalador para todos os usuários.
 brazilianportuguese.PawnIOWillInstall=O driver PawnIO oficial será instalado em silêncio (-install -silent) se ainda não estiver presente. A desinstalação deste app não remove o PawnIO.
 brazilianportuguese.PawnIOSkipped=O driver PawnIO não será instalado (tarefa desmarcada). Você pode instalá-lo depois em https://pawnio.eu. A desinstalação deste app não remove o PawnIO.
+brazilianportuguese.LogonTask=Instalação para todos os usuários: será registrada a tarefa agendada "Nyfari\NyFusion Monitor" (privilégios mais altos, sem prompt UAC). Se "Iniciar com o Windows" estiver marcado, ela dispara no logon; senão, fica só para início sob demanda (o atalho do Menu Iniciar aponta para o exe, que aciona a tarefa se não houver instância). A desinstalação remove a tarefa, mas não o PawnIO. Neste modo não se usa a entrada HKCU Executar.
+brazilianportuguese.LogonTaskFailed=Não foi possível registrar a tarefa agendada (código %1). O app foi instalado; para temperatura da CPU, abra o NyFusion Monitor como administrador ou crie a tarefa depois.
 english.LaunchAfter=Open NyFusion Monitor now
 english.CreateDesktop=Create a desktop shortcut
 english.AutoStart=Start with Windows (in the background)
@@ -110,6 +112,8 @@ english.PawnIOAlready=PawnIO is already installed on this computer; this setup w
 english.PawnIOPerUser=A per-user install cannot install the PawnIO driver (administrator rights are required). For CPU temperature, install PawnIO separately (https://pawnio.eu) or run this setup for all users.
 english.PawnIOWillInstall=The official PawnIO driver will be installed silently (-install -silent) if it is not already present. Uninstalling this app does not remove PawnIO.
 english.PawnIOSkipped=The PawnIO driver will not be installed (task unchecked). You can install it later from https://pawnio.eu. Uninstalling this app does not remove PawnIO.
+english.LogonTask=An all-users install registers the scheduled task "Nyfari\NyFusion Monitor" (highest privileges, no UAC prompt). If "Start with Windows" is selected, it runs at logon; otherwise it is on-demand only (the Start Menu shortcut still points at the exe, which starts the task if no instance is running). Uninstall removes the task, not PawnIO. The HKCU Run entry is not used in this mode.
+english.LogonTaskFailed=Could not register the scheduled task (code %1). The app is installed; to get CPU temperature, run NyFusion Monitor as administrator or create the task later.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktop}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -122,6 +126,8 @@ Name: "installpawnio"; Description: "{cm:InstallPawnIO}"; GroupDescription: "{cm
 Source: "{#DeployDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Setup oficial do PawnIO: só no payload do instalador, extraído para {tmp}, não fica em {app}.
 Source: "{#PawnIoSetup}"; DestDir: "{tmp}"; DestName: "PawnIO_setup.exe"; Flags: deleteafterinstall
+; Modelo da tarefa agendada (preenchido no ssPostInstall, só em modo administrador).
+Source: "{#RepoRoot}\packaging\windows\NyFusionMonitor-logon.task.xml"; DestDir: "{tmp}"; DestName: "NyFusionMonitor-logon.task.xml"; Flags: deleteafterinstall
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Comment: "{#MyAppName}"
@@ -129,7 +135,9 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Registry]
 ; Autostart alinhado ao modo já suportado pelo app (--background: captura + bandeja, sem abrir a janela).
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"" --background"; Flags: uninsdeletevalue; Tasks: autostart
+; Autostart HKCU só na instalação por usuário (sem elevação). No modo administrador
+; usa-se a tarefa agendada (Highest) em vez desta chave, para não abrir duas instâncias.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"" --background"; Flags: uninsdeletevalue; Tasks: autostart; Check: not IsAdminInstallMode
 
 [Run]
 ; Regra de firewall só na instalação com administrador (todos os usuários).
@@ -152,6 +160,11 @@ Filename: "{sys}\netsh.exe"; \
     Parameters: "advfirewall firewall delete rule name=""{#MyFirewallRule}"""; \
     Flags: runhidden waituntilterminated; \
     RunOnceId: "RemoveNyFusionFirewall"; \
+    Check: IsAdminInstallMode
+Filename: "{sys}\schtasks.exe"; \
+    Parameters: "/Delete /TN ""\Nyfari\NyFusion Monitor"" /F"; \
+    Flags: runhidden waituntilterminated; \
+    RunOnceId: "RemoveNyFusionLogonTask"; \
     Check: IsAdminInstallMode
 
 [Code]
@@ -213,6 +226,128 @@ begin
   Result := PawnIoNeedsRestart;
 end;
 
+function XmlEscape(const S: String): String;
+begin
+  Result := S;
+  StringChangeEx(Result, '&', '&amp;', True);
+  StringChangeEx(Result, '<', '&lt;', True);
+  StringChangeEx(Result, '>', '&gt;', True);
+  StringChangeEx(Result, '"', '&quot;', True);
+end;
+
+function GetInteractiveUserId: String;
+var
+  WbemLocator, WbemServices, WbemObjectSet, Item: Variant;
+begin
+  Result := '';
+  try
+    WbemLocator := CreateOleObject('WbemScripting.SWbemLocator');
+    WbemServices := WbemLocator.ConnectServer('.', 'root\CIMV2');
+    WbemObjectSet := WbemServices.ExecQuery('SELECT UserName FROM Win32_ComputerSystem');
+    if not VarIsNull(WbemObjectSet) and (WbemObjectSet.Count > 0) then
+    begin
+      Item := WbemObjectSet.ItemIndex(0);
+      Result := Item.UserName;
+    end;
+  except
+  end;
+  if Result = '' then
+    Result := GetEnv('USERDOMAIN') + '\' + GetUserNameString;
+end;
+
+function WriteUtf16LeFile(const FileName, Content: String): Boolean;
+var
+  Stream: TFileStream;
+  Bom: String;
+begin
+  { WriteBuffer no Inno Unicode espera String e grava os code units UTF-16 crus. }
+  Result := False;
+  Stream := TFileStream.Create(FileName, fmCreate);
+  try
+    Bom := Chr($FEFF);
+    Stream.WriteBuffer(Bom, 2);
+    if Length(Content) > 0 then
+      Stream.WriteBuffer(Content, Length(Content) * 2);
+    Result := True;
+  finally
+    Stream.Free;
+  end;
+end;
+
+function LoadTaskTemplate(const Path: String): String;
+var
+  Lines: TStringList;
+begin
+  Result := '';
+  if not FileExists(Path) then
+    Exit;
+  Lines := TStringList.Create;
+  try
+    Lines.LoadFromFile(Path);
+    Result := Lines.Text;
+  finally
+    Lines.Free;
+  end;
+end;
+
+procedure RemoveLegacyHkcuRunIfAdmin;
+begin
+  if not IsAdminInstallMode then
+    Exit;
+  RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', ExpandConstant('{#MyAppName}'));
+end;
+
+procedure InstallLogonScheduledTask;
+var
+  UserId, TemplatePath, FilledPath, Xml, Trigger: String;
+  ResultCode: Integer;
+begin
+  if not IsAdminInstallMode then
+    Exit;
+
+  TemplatePath := ExpandConstant('{tmp}\NyFusionMonitor-logon.task.xml');
+  Xml := LoadTaskTemplate(TemplatePath);
+  if Xml = '' then
+  begin
+    MsgBox(FmtMessage(CustomMessage('LogonTaskFailed'), ['template ausente']), mbError, MB_OK);
+    Exit;
+  end;
+
+  UserId := GetInteractiveUserId;
+  if WizardIsTaskSelected('autostart') then
+    Trigger :=
+      '    <LogonTrigger>' + #13#10 +
+      '      <Enabled>true</Enabled>' + #13#10 +
+      '      <UserId>' + XmlEscape(UserId) + '</UserId>' + #13#10 +
+      '    </LogonTrigger>'
+  else
+    Trigger := '';
+
+  StringChangeEx(Xml, '{{USERID}}', XmlEscape(UserId), True);
+  StringChangeEx(Xml, '{{COMMAND}}', XmlEscape(ExpandConstant('{app}\{#MyAppExeName}')), True);
+  StringChangeEx(Xml, '{{ARGUMENTS}}', '--background', True);
+  StringChangeEx(Xml, '{{WORKINGDIRECTORY}}', XmlEscape(ExpandConstant('{app}')), True);
+  StringChangeEx(Xml, '{{LOGON_TRIGGER}}', Trigger, True);
+
+  FilledPath := ExpandConstant('{tmp}\NyFusionMonitor-logon.filled.xml');
+  if not WriteUtf16LeFile(FilledPath, Xml) then
+  begin
+    MsgBox(FmtMessage(CustomMessage('LogonTaskFailed'), ['gravação do XML']), mbError, MB_OK);
+    Exit;
+  end;
+
+  WizardForm.StatusLabel.Caption := 'Registrando a tarefa agendada…';
+  if not Exec(ExpandConstant('{sys}\schtasks.exe'),
+      '/Create /TN "\Nyfari\NyFusion Monitor" /XML "' + FilledPath + '" /F',
+      '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  begin
+    MsgBox(FmtMessage(CustomMessage('LogonTaskFailed'), [SysErrorMessage(ResultCode)]), mbError, MB_OK);
+    Exit;
+  end;
+  if ResultCode <> 0 then
+    MsgBox(FmtMessage(CustomMessage('LogonTaskFailed'), [IntToStr(ResultCode)]), mbError, MB_OK);
+end;
+
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
   MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
 begin
@@ -229,12 +364,19 @@ begin
     Result := Result + CustomMessage('PawnIOWillInstall')
   else
     Result := Result + CustomMessage('PawnIOSkipped');
+
+  if IsAdminInstallMode then
+    Result := Result + NewLine + NewLine + CustomMessage('LogonTask');
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
+  begin
     InstallPawnIoIfRequested;
+    InstallLogonScheduledTask;
+    RemoveLegacyHkcuRunIfAdmin;
+  end;
 end;
 
 

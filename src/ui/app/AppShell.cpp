@@ -4,6 +4,7 @@
  * @date 29/11/2026
  */
 #include "AppShell.hpp"
+#include "SingleInstance.hpp"
 
 #include <QApplication>
 #include <QAction>
@@ -222,7 +223,15 @@ void AppShell::showMobilePairing() {
 
 QString AppShell::handleCommand(const QString& command) {
     qInfo().noquote() << "[App] comando de outra instância:" << command;
-    if (command == QLatin1String("show")) {
+    if (command == QLatin1String("status")) {
+#if defined(Q_OS_WIN)
+        return ny::ui::app::SingleInstance::isProcessElevated()
+            ? QStringLiteral("elevated=1")
+            : QStringLiteral("elevated=0");
+#else
+        return QStringLiteral("elevated=0");
+#endif
+    } else if (command == QLatin1String("show")) {
         showMainWindow();
     } else if (command == QLatin1String("quit")) {
         quit();

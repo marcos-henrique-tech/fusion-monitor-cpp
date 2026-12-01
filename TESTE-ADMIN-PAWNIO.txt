@@ -1,0 +1,50 @@
+﻿NyFusion Monitor — teste ADMINISTRATOR do PawnIO / temperatura da CPU
+=====================================================================
+
+O que aconteceu
+---------------
+Quando você abriu bin\Debug\ny_fusion_monitor.exe "como administrador"
+(~01:51, horário de Brasília / America/Sao_Paulo), o processo elevado
+NÃO virou a instância principal. Já havia um NyFusion Monitor comum
+aberto; o elevado só enviou o comando "show" e saiu. Quem continuou
+no ar era o processo sem privilégio, que toma ACCESS_DENIED (erro 5)
+ao abrir \Device\PawnIO. Por isso a temperatura da CPU não apareceu.
+Os módulos IntelMSR.bin 0.2.12 (SHA256 30A5A302283DE1E080DFEE99E686ECA91D7E53E911095CB91A320FB961F1CE12)
+já são os oficiais e compatíveis com o PawnIO 2.2.0; o log não indica
+falha de formato/versão do módulo.
+
+O que já foi corrigido neste build Debug
+----------------------------------------
+- Se você abrir como administrador com uma instância comum no ar, a
+  instância comum é encerrada e a elevada assume.
+- Diagnóstico isolado: --probe-pawnio (não abre a UI).
+- Log detalhado de cada passo do PawnIO (device, módulo, ioctl_read_msr
+  0x1A2 / 0x19C / 0x1B1, códigos de erro).
+
+COMANDO ÚNICO (rode no PowerShell; aceite o prompt UAC)
+------------------------------------------------------
+Cole isto numa janela do PowerShell (não precisa ser admin de antemão;
+o próprio comando pede elevação):
+
+powershell -NoProfile -Command "& 'D:\Nyfari\Projetos\fusion-monitor-cpp\bin\Debug\ny_fusion_monitor.exe' --quit; Start-Process -Verb RunAs -Wait -FilePath 'D:\Nyfari\Projetos\fusion-monitor-cpp\bin\Debug\ny_fusion_monitor.exe' -ArgumentList '--probe-pawnio'; Get-Content -LiteralPath $env:TEMP\ny-fusion-pawnio-probe.txt -Encoding UTF8"
+
+O que enviar de volta
+---------------------
+1) A saída completa do comando acima (conteúdo de %TEMP%\ny-fusion-pawnio-probe.txt).
+2) Se o arquivo não aparecer, envie também as linhas novas do log:
+   %LOCALAPPDATA%\Nyfari\NyFusionMonitor\logs\ny-fusion-monitor.log
+   (a partir do horário em que você rodou o comando).
+
+Sucesso esperado no relatório (quando elevado)
+----------------------------------------------
+  elevado=sim
+  PawnIO registrado=2.2.0.0
+  probe=ok
+  pkgTempC=<número>
+  coreTempsC=[...]
+
+Sem privilégio, o probe (já testado) mostra:
+  elevado=não
+  probe=falhou
+  status=PawnIO 2.2.0.0, mas acesso negado: o app precisa rodar como administrador
+  e no log: CreateFile(\Device\PawnIO) falhou, GetLastError=5 (ERROR_ACCESS_DENIED)

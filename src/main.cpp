@@ -11,12 +11,17 @@
 #include <QDir>
 #include <QDebug>
 #include <QMetaObject>
+#include <QThread>
 #include <QStandardPaths>
 #include <QtWidgets/QApplication>
 
 #include "app/AppShell.hpp"
 #include "app/SingleInstance.hpp"
 #include "ny_version.hpp"
+#if defined(Q_OS_WIN)
+#include "windows/lowlevel/PawnIoBackend.hpp"
+#include <fstream>
+#endif
 
 #if defined(Q_OS_WIN)
 #include "ny/log/Logger.hpp"
@@ -222,9 +227,9 @@ void initFileLogging(int argc, char* argv[]) {
 
     static const char* kConsoleFlag[] = {"--console"};
     static const char* kCliFlags[] = {
-        "--console", "-h", "--help", "-v", "--version", "--pair", "--quit"};
+        "--console", "-h", "--help", "-v", "--version", "--pair", "--quit", "--probe-pawnio"};
     const bool wantConsole = argvHasAnyFlag(argc, argv, kConsoleFlag, 1);
-    const bool wantCliStdio = argvHasAnyFlag(argc, argv, kCliFlags, 7);
+    const bool wantCliStdio = argvHasAnyFlag(argc, argv, kCliFlags, 8);
     if (wantCliStdio) {
         ensureWindowsConsole(wantConsole);
     } else {
@@ -282,6 +287,9 @@ int main(int argc, char* argv[]) {
     const QCommandLineOption consoleOption(
         QStringLiteral("console"),
         QStringLiteral("Abre uma janela de console e também escreve os logs nela."));
+    const QCommandLineOption probePawnIoOption(
+        QStringLiteral("probe-pawnio"),
+        QStringLiteral("Diagnostica o PawnIO/IntelMSR (abre o device, carrega o módulo, lê MSR) e sai. Rode como administrador."));
 #endif
     parser.addOption(backgroundOption);
     parser.addOption(headlessOption);
@@ -292,8 +300,39 @@ int main(int argc, char* argv[]) {
     parser.addOption(mobileBindOption);
 #if defined(Q_OS_WIN)
     parser.addOption(consoleOption);
+    parser.addOption(probePawnIoOption);
 #endif
     parser.process(app);
+
+#if defined(Q_OS_WIN)
+    if (parser.isSet(probePawnIoOption)) {
+        AllocConsole();
+        FILE* fp = nullptr;
+        freopen_s(&fp, "CONOUT$", "w", stdout);
+        freopen_s(&fp, "CONOUT$", "w", stderr);
+        SetConsoleOutputCP(CP_UTF8);
+
+        ny::infra::windows::lowlevel::PawnIoBackend backend;
+        const std::string report = backend.diagnose();
+
+        const QString outPath = QDir::temp().filePath(QStringLiteral("ny-fusion-pawnio-probe.txt"));
+        std::ofstream file(outPath.toStdWString());
+        if (file) {
+            file << report;
+            if (!report.empty() && report.back() != '\n') {
+                file << '\n';
+            }
+        }
+        std::fputs(report.c_str(), stdout);
+        if (!report.empty() && report.back() != '\n') {
+            std::fputc('\n', stdout);
+        }
+        std::fprintf(stdout, "\nRelatório também em: %s\n", qUtf8Printable(outPath));
+        std::fflush(stdout);
+        ny::log::Logger::shutdown();
+        return 0;
+    }
+#endif
 
     ny::ui::app::LaunchOptions options;
     options.background = parser.isSet(backgroundOption);
@@ -344,7 +383,63 @@ int main(int argc, char* argv[]) {
     }
 
     ny::ui::app::SingleInstance instance;
+#if defined(Q_OS_WIN)
+    // Se uma instância média já está no ar e esta é elevada, pede para ela sair
+    // e assume o lugar — senão "Executar como administrador" só chama show na
+    // instância antiga e a temperatura do PawnIO nunca aparece.
+    auto takeOverIfElevated = [](ny::ui::app::SingleInstance& inst) -> bool {
+        if (inst.tryBecomePrimary()) {
+            return true;
+        }
+        if (!ny::ui::app::SingleInstance::isProcessElevated()) {
+            return false;
+        }
+        QString status;
+        const bool gotStatus = ny::ui::app::SingleInstance::sendToPrimary(
+            QStringLiteral("status"), 3000, &status);
+        const bool primaryElevated = gotStatus && status.contains(QStringLiteral("elevated=1"));
+        if (primaryElevated) {
+            return false;
+        }
+        qInfo().noquote() << "[App] instância sem elevação em execução; encerrando-a para assumir como administrador";
+        const bool quitDelivered = ny::ui::app::SingleInstance::sendToPrimary(QStringLiteral("quit"), 8000);
+        if (!quitDelivered) {
+            qWarning().noquote() << "[App] não foi possível pedir o encerramento da instância anterior";
+        }
+        for (int i = 0; i < 50; ++i) {
+            QThread::msleep(100);
+            if (inst.tryBecomePrimary()) {
+                return true;
+            }
+        }
+        return false;
+    };
+    bool becamePrimary = takeOverIfElevated(instance);
+    if (!becamePrimary && !ny::ui::app::SingleInstance::isProcessElevated()
+        && !options.headless) {
+        // Nada no ar: tenta a tarefa agendada (Highest) e mostra a janela via IPC.
+        // A atalho do Menu Iniciar continua apontando para o exe (sem UAC).
+        QString dummy;
+        const bool alreadyUp = ny::ui::app::SingleInstance::sendToPrimary(
+            QStringLiteral("status"), 400, &dummy);
+        if (!alreadyUp && ny::ui::app::SingleInstance::startLogonScheduledTask()) {
+            const QString command = (options.background)
+                ? QStringLiteral("background")
+                : QStringLiteral("show");
+            if (!options.background) {
+                AllowSetForegroundWindow(ASFW_ANY);
+            }
+            const bool delivered = ny::ui::app::SingleInstance::sendToPrimary(command, 15000);
+            qInfo().noquote() << "[App] iniciado via tarefa agendada; comando" << command
+                              << (delivered ? "entregue" : "não confirmado");
+            ny::log::Logger::shutdown();
+            return 0;
+        }
+    }
+    if (!becamePrimary) {
+#else
     if (!instance.tryBecomePrimary()) {
+#endif
         const bool hidden = options.background || options.headless;
         const QString command = hidden ? QStringLiteral("background") : QStringLiteral("show");
 #if defined(Q_OS_WIN)

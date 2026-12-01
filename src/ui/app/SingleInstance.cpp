@@ -16,9 +16,66 @@
 
 #ifdef Q_OS_WIN
 #  include <qt_windows.h>
+#  include <sddl.h>
+#  include <vector>
+#  pragma comment(lib, "advapi32.lib")
 #endif
 
 namespace ny::ui::app {
+
+#ifdef Q_OS_WIN
+namespace {
+
+    constexpr wchar_t kSessionMutex[] = L"Nyfari.NyFusionMonitor";
+    constexpr wchar_t kLogonTask[] = L"\\Nyfari\\NyFusion Monitor";
+
+    // DACL do usuário + SYSTEM + Administrators; rótulo obrigatório Medium
+    // para um cliente médio conseguir conectar/abrir o objeto criado em High IL.
+    PSECURITY_DESCRIPTOR makeUserMediumSd()
+    {
+        HANDLE token = nullptr;
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+            return nullptr;
+        }
+        DWORD needed = 0;
+        GetTokenInformation(token, TokenUser, nullptr, 0, &needed);
+        std::vector<unsigned char> buf(needed);
+        if (needed == 0 || !GetTokenInformation(token, TokenUser, buf.data(), needed, &needed)) {
+            CloseHandle(token);
+            return nullptr;
+        }
+        CloseHandle(token);
+        const auto* tu = reinterpret_cast<TOKEN_USER*>(buf.data());
+        LPWSTR sidStr = nullptr;
+        if (!ConvertSidToStringSidW(tu->User.Sid, &sidStr)) {
+            return nullptr;
+        }
+        const std::wstring sddl = std::wstring(L"D:(A;;GA;;;") + sidStr
+            + L")(A;;GA;;;BA)(A;;GA;;;SY)S:(ML;;NW;;;ME)";
+        LocalFree(sidStr);
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.c_str(), SDDL_REVISION_1, &sd, nullptr)) {
+            return nullptr;
+        }
+        return sd;
+    }
+
+    void applySdToHandle(HANDLE handle)
+    {
+        if (!handle || handle == INVALID_HANDLE_VALUE) {
+            return;
+        }
+        PSECURITY_DESCRIPTOR sd = makeUserMediumSd();
+        if (!sd) {
+            return;
+        }
+        SetKernelObjectSecurity(handle, DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION, sd);
+        LocalFree(sd);
+    }
+
+} // namespace
+#endif
 
 SingleInstance::SingleInstance(QObject* parent)
     : QObject(parent) {}
@@ -58,9 +115,17 @@ bool SingleInstance::tryBecomePrimary() {
     }
 
 #ifdef Q_OS_WIN
-    // Mutex de sessão para o instalador Inno (AppMutex=Nyfari.NyFusionMonitor)
-    // detectar a instância em execução. O SO libera o handle no término do processo.
-    CreateMutexW(nullptr, TRUE, L"Nyfari.NyFusionMonitor");
+    // Mutex de sessão para o instalador Inno (AppMutex=Nyfari.NyFusionMonitor).
+    // SD com rótulo Medium: o instalador (médio) ainda detecta o app elevado.
+    PSECURITY_DESCRIPTOR mutexSd = makeUserMediumSd();
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.lpSecurityDescriptor = mutexSd;
+    sa.bInheritHandle = FALSE;
+    CreateMutexW(mutexSd ? &sa : nullptr, TRUE, kSessionMutex);
+    if (mutexSd) {
+        LocalFree(mutexSd);
+    }
 #endif
 
     m_server = new QLocalServer(this);
@@ -72,8 +137,15 @@ bool SingleInstance::tryBecomePrimary() {
             qWarning().noquote() << "[App] canal de instância única indisponível:" << m_server->errorString();
         }
     }
+#ifdef Q_OS_WIN
+    applyWindowsIpcSecurity();
+#endif
 
     connect(m_server, &QLocalServer::newConnection, this, [this]() {
+#ifdef Q_OS_WIN
+        // Qt cria o próximo pipe depois do accept; reaplicar o rótulo Medium.
+        applyWindowsIpcSecurity();
+#endif
         while (QLocalSocket* socket = m_server->nextPendingConnection()) {
             connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
             connect(socket, &QLocalSocket::readyRead, this, [this, socket]() {
@@ -81,25 +153,100 @@ bool SingleInstance::tryBecomePrimary() {
                     return;
                 }
                 const QString command = QString::fromUtf8(socket->readLine()).trimmed();
-                // Resposta: texto opcional do handler e, por último, a linha "ok".
-                QByteArray reply;
-                if (!command.isEmpty() && m_handler) {
-                    reply = m_handler(command).toUtf8();
-                    if (!reply.isEmpty() && !reply.endsWith('\n')) {
-                        reply += '\n';
-                    }
-                }
-                socket->write(reply + "ok\n");
-                socket->flush();
-                socket->disconnectFromServer();
-                if (!command.isEmpty() && !m_handler) {
-                    emit commandReceived(command);
-                }
+                handleClientCommand(socket, command);
             });
         }
     });
     return true;
 }
+
+void SingleInstance::handleClientCommand(QLocalSocket* socket, const QString& command)
+{
+    if (!m_handler) {
+        m_pending.emplace_back(socket, command);
+        return;
+    }
+    QByteArray reply;
+    if (!command.isEmpty()) {
+        reply = m_handler(command).toUtf8();
+        if (!reply.isEmpty() && !reply.endsWith('\n')) {
+            reply += '\n';
+        }
+    }
+    socket->write(reply + "ok\n");
+    socket->flush();
+    socket->disconnectFromServer();
+}
+
+void SingleInstance::setCommandHandler(std::function<QString(const QString&)> handler)
+{
+    m_handler = std::move(handler);
+    auto pending = std::move(m_pending);
+    m_pending.clear();
+    for (auto& item : pending) {
+        if (item.first && item.first->state() == QLocalSocket::ConnectedState) {
+            handleClientCommand(item.first, item.second);
+        }
+    }
+}
+
+#ifdef Q_OS_WIN
+void SingleInstance::applyWindowsIpcSecurity()
+{
+    if (!m_server) {
+        return;
+    }
+    const qintptr fd = m_server->socketDescriptor();
+    if (fd != -1) {
+        applySdToHandle(reinterpret_cast<HANDLE>(fd));
+    }
+}
+
+bool SingleInstance::isProcessElevated()
+{
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        return false;
+    }
+    TOKEN_ELEVATION elev{};
+    DWORD needed = 0;
+    const BOOL ok = GetTokenInformation(token, TokenElevation, &elev, sizeof(elev), &needed);
+    CloseHandle(token);
+    return ok && elev.TokenIsElevated != 0;
+}
+
+QString SingleInstance::logonScheduledTaskName()
+{
+    return QString::fromWCharArray(kLogonTask);
+}
+
+bool SingleInstance::startLogonScheduledTask()
+{
+    std::wstring cmd = L"schtasks.exe /Run /TN \"";
+    cmd += kLogonTask;
+    cmd += L"\"";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE,
+            CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        qWarning().noquote() << "[App] schtasks /Run falhou:" << GetLastError();
+        return false;
+    }
+    WaitForSingleObject(pi.hProcess, 15000);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (code != 0) {
+        qInfo().noquote() << "[App] tarefa agendada não iniciou (schtasks código" << code << ")";
+        return false;
+    }
+    return true;
+}
+#endif
 
 bool SingleInstance::sendToPrimary(const QString& command, const int timeoutMs, QString* reply) {
     const QDeadlineTimer deadline(timeoutMs);

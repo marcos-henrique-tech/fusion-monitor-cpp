@@ -7,6 +7,7 @@
  * @date 29/11/2026
  */
 #include "PawnIoBackend.hpp"
+#include "ny/log/Logger.hpp"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -22,6 +23,9 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <mutex>
+#include <sstream>
+#include <unordered_set>
 
 namespace ny::infra::windows::lowlevel {
 
@@ -80,6 +84,11 @@ namespace ny::infra::windows::lowlevel {
             char buf[16];
             std::snprintf(buf, sizeof(buf), "0x%0*X", width, value);
             return buf;
+        }
+
+        std::string pathUtf8(const std::filesystem::path& p) {
+            const auto u8 = p.u8string();
+            return std::string(reinterpret_cast<const char*>(u8.c_str()), u8.size());
         }
 
         std::filesystem::path executableDir() {
@@ -241,6 +250,21 @@ namespace ny::infra::windows::lowlevel {
                 in.data(), static_cast<DWORD>(in.size()),
                 out.empty() ? nullptr : out.data(), static_cast<DWORD>(out.size() * sizeof(std::uint64_t)),
                 &returned, nullptr)) {
+            const DWORD err = GetLastError();
+            const char* name = (function && function[0]) ? function : "?";
+            static std::mutex ioctlLogMutex;
+            static std::unordered_set<std::string> loggedIoctlFails;
+            bool firstFail = false;
+            {
+                std::lock_guard<std::mutex> lock(ioctlLogMutex);
+                firstFail = loggedIoctlFails.insert(name).second;
+            }
+            if (firstFail) {
+                ny::log::Logger::log(ny::log::Level::Warn, "PawnIO",
+                    std::string("IOCTL_PIO_EXECUTE_FN ") + name
+                    + " falhou, GetLastError=" + std::to_string(err)
+                    + " (falhas seguintes desta função não serão repetidas no log)");
+            }
             return std::nullopt;
         }
         out.resize(returned / sizeof(std::uint64_t));
@@ -281,12 +305,18 @@ namespace ny::infra::windows::lowlevel {
         m_lpc.reset();
 
         const std::string version = installedVersion();
+        ny::log::Logger::log(ny::log::Level::Info, "PawnIO",
+            "probe: versão instalada=" + (version.empty() ? std::string("(não registrada)") : version)
+            + " device=\\\\?\\GLOBALROOT\\Device\\PawnIO");
 
         // 1) O device existe e podemos abri-lo?
         PawnIoModule test;
         const DWORD err = test.open();
         test.close();
         if (err != ERROR_SUCCESS) {
+            ny::log::Logger::log(ny::log::Level::Warn, "PawnIO",
+                "CreateFile(\\Device\\PawnIO) falhou, GetLastError=" + std::to_string(err)
+                + (err == ERROR_ACCESS_DENIED ? " (ERROR_ACCESS_DENIED)" : ""));
             if (err == ERROR_ACCESS_DENIED) {
                 m_status = "PawnIO " + (version.empty() ? std::string("instalado") : version)
                     + ", mas acesso negado: o app precisa rodar como administrador";
@@ -298,14 +328,17 @@ namespace ny::infra::windows::lowlevel {
             }
             return false;
         }
+        ny::log::Logger::log(ny::log::Level::Info, "PawnIO", "probe: device aberto com sucesso");
 
         // 2) Módulos
         const auto moduleDir = findModuleDir();
         if (moduleDir.empty()) {
             m_status = "PawnIO " + version + " acessível, mas IntelMSR.bin/LpcIO.bin não encontrados "
                        "(coloque-os em <exe>\\pawnio\\ ou defina NY_PAWNIO_MODULES_DIR)";
+            ny::log::Logger::log(ny::log::Level::Warn, "PawnIO", m_status);
             return false;
         }
+        ny::log::Logger::log(ny::log::Level::Info, "PawnIO", "módulos em " + pathUtf8(moduleDir));
 
         m_topology = CpuTopology::query();
 
@@ -319,27 +352,87 @@ namespace ny::infra::windows::lowlevel {
         return msrOk || sioOk;
     }
 
+    std::string PawnIoBackend::diagnose()
+    {
+        std::ostringstream out;
+        auto line = [&](const std::string& s) {
+            out << s << "\n";
+            ny::log::Logger::log(ny::log::Level::Info, "PawnIO", s);
+        };
+
+        HANDLE token = nullptr;
+        bool elevated = false;
+        if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+            TOKEN_ELEVATION elev{};
+            DWORD needed = 0;
+            if (GetTokenInformation(token, TokenElevation, &elev, sizeof(elev), &needed)) {
+                elevated = elev.TokenIsElevated != 0;
+            }
+            CloseHandle(token);
+        }
+        line(std::string("elevado=") + (elevated ? "sim" : "não"));
+        line(std::string("PawnIO registrado=") + (installedVersion().empty() ? "(não)" : installedVersion()));
+
+        const bool ok = probe();
+        line(std::string("probe=") + (ok ? "ok" : "falhou"));
+        line("status=" + m_status);
+
+        const auto sample = read();
+        if (!sample) {
+            line("read()=vazio (sem temperatura, RAPL ou fans)");
+        } else {
+            if (sample->packageTemperatureCelsius) {
+                line("pkgTempC=" + std::to_string(*sample->packageTemperatureCelsius));
+            } else {
+                line("pkgTempC=(indisponível)");
+            }
+            if (!sample->coreTemperaturesCelsius.empty()) {
+                std::string cores;
+                for (std::size_t i = 0; i < sample->coreTemperaturesCelsius.size(); ++i) {
+                    if (i) cores += ", ";
+                    cores += std::to_string(sample->coreTemperaturesCelsius[i]);
+                }
+                line("coreTempsC=[" + cores + "]");
+            } else {
+                line("coreTempsC=(vazio)");
+            }
+            if (sample->packagePowerWatts) {
+                line("pkgPowerW=" + std::to_string(*sample->packagePowerWatts));
+            }
+        }
+        return out.str();
+    }
+
     bool PawnIoBackend::initMsr(const std::filesystem::path& moduleDir, std::string& note) {
         const CpuId cpu = queryCpuId();
         if (!cpu.intel) {
             note = "CPU não Intel (IntelMSR não se aplica)";
             return false;
         }
-        const auto blob = readFile(moduleDir / "IntelMSR.bin");
+        const auto binPath = moduleDir / "IntelMSR.bin";
+        const auto blob = readFile(binPath);
         if (!blob) {
             note = "IntelMSR.bin não encontrado";
+            ny::log::Logger::log(ny::log::Level::Warn, "PawnIO",
+                "IntelMSR.bin não encontrado em " + pathUtf8(binPath));
             return false;
         }
+        ny::log::Logger::log(ny::log::Level::Info, "PawnIO",
+            "carregando IntelMSR.bin (" + std::to_string(blob->size()) + " bytes) de " + pathUtf8(binPath));
 
         auto module = std::make_unique<PawnIoModule>();
         if (DWORD e = module->open(); e != ERROR_SUCCESS) {
             note = "falha ao abrir device (erro " + std::to_string(e) + ")";
+            ny::log::Logger::log(ny::log::Level::Warn, "PawnIO", note);
             return false;
         }
         if (DWORD e = module->load(*blob); e != ERROR_SUCCESS) {
             note = "falha ao carregar IntelMSR.bin (erro " + std::to_string(e) + ")";
+            ny::log::Logger::log(ny::log::Level::Warn, "PawnIO", note);
             return false;
         }
+        ny::log::Logger::log(ny::log::Level::Info, "PawnIO",
+            "IOCTL_PIO_LOAD_BINARY IntelMSR.bin ok");
         m_msr = std::move(module);
 
         if (m_topology.physicalCores.empty() || m_topology.packages.empty()) {
@@ -349,9 +442,29 @@ namespace ny::infra::windows::lowlevel {
         }
 
         const auto& first = m_topology.packages.front();
+        auto logMsr = [](const char* name, std::uint32_t addr, const std::optional<std::uint64_t>& value) {
+            if (value) {
+                char buf[48];
+                std::snprintf(buf, sizeof(buf), "0x%llX", static_cast<unsigned long long>(*value));
+                ny::log::Logger::log(ny::log::Level::Info, "PawnIO",
+                    std::string("ioctl_read_msr(") + name + " " + hex(addr, 3) + ")=" + buf);
+            } else {
+                ny::log::Logger::log(ny::log::Level::Warn, "PawnIO",
+                    std::string("ioctl_read_msr(") + name + " " + hex(addr, 3) + ") falhou");
+            }
+        };
+
         if (auto target = readMsr(first, math::kMsrTemperatureTarget)) {
             m_tjMax = math::tjMaxFromTemperatureTarget(*target);
+            logMsr("IA32_TEMPERATURE_TARGET", 0x1A2, target);
+            ny::log::Logger::log(ny::log::Level::Info, "PawnIO",
+                "TjMax=" + std::to_string(m_tjMax) + " °C");
+        } else {
+            logMsr("IA32_TEMPERATURE_TARGET", 0x1A2, std::nullopt);
         }
+
+        logMsr("IA32_THERM_STATUS", 0x19C, readMsr(first, math::kMsrIa32ThermStatus));
+        logMsr("IA32_PACKAGE_THERM_STATUS", 0x1B1, readMsr(first, math::kMsrIa32PackageThermStatus));
 
         if (auto unit = readMsr(first, math::kMsrRaplPowerUnit)) {
             m_pkgEnergyUnit = math::raplEnergyUnitJoules(*unit);
@@ -368,6 +481,7 @@ namespace ny::infra::windows::lowlevel {
 
         note = "ok (TjMax " + std::to_string(m_tjMax) + " °C, " + std::to_string(m_topology.physicalCores.size())
             + " núcleos, RAPL " + (m_pkgEnergyUnit > 0.0 ? "sim" : "não") + ")";
+        ny::log::Logger::log(ny::log::Level::Info, "PawnIO", "IntelMSR: " + note);
         return true;
     }
 
