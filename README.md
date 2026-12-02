@@ -1,5 +1,13 @@
 # NyFusion Monitor
 
+[![CI](https://github.com/marcos-henrique-tech/fusion-monitor-cpp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/marcos-henrique-tech/fusion-monitor-cpp/actions/workflows/ci.yml) [![CodeQL](https://github.com/marcos-henrique-tech/fusion-monitor-cpp/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/marcos-henrique-tech/fusion-monitor-cpp/actions/workflows/codeql.yml) [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE) [![Status: Alpha](https://img.shields.io/badge/status-alpha-orange)](https://github.com/marcos-henrique-tech/fusion-monitor-cpp/releases)
+
+**Monitore seu hardware e o desempenho de jogos em tempo real, no PC e no celular.**
+
+[Downloads Alpha](https://github.com/marcos-henrique-tech/fusion-monitor-cpp/releases) · [App Android](https://github.com/marcos-henrique-tech/FusionMonitorApp) · [Reportar problema](https://github.com/marcos-henrique-tech/fusion-monitor-cpp/issues/new/choose) · [Contribuir](CONTRIBUTING.md) · [Segurança](SECURITY.md)
+
+> **Pré-lançamento para testes:** Windows x64 e macOS Intel. Os instaladores não têm assinatura de produção; não há pacote Linux ou Apple Silicon neste lançamento. A revisão de distribuição está em andamento ([status](docs/release-compliance.md)). Para avaliar o projeto, prefira o código-fonte e os builds de desenvolvimento enquanto a revisão estiver aberta.
+
 NyFusion Monitor é um sistema de monitoramento de hardware moderno, modular e
 multiplataforma, desenvolvido em **C++20** com **Qt 6**, inspirado em
 ferramentas como **HWMonitor** e **MSI Afterburner**. Foi projetado desde o
