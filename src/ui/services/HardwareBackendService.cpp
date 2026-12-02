@@ -16,6 +16,9 @@ using PlatformProviderFactory = ny::infra::linux::LinuxProviderFactory;
 #elif defined(_WIN32)
 #include "windows/factory/WindowsProviderFactory.hpp"
 using PlatformProviderFactory = ny::infra::windows::WindowsProviderFactory;
+#elif defined(__APPLE__)
+#include "mac/factory/MacProviderFactory.hpp"
+using PlatformProviderFactory = ny::infra::mac::MacProviderFactory;
 #else
 #error Unsupported platform
 #endif

@@ -19,7 +19,9 @@
 #include <sstream>
 #include <filesystem>
 #include <system_error>
+#if defined(_WIN32)
 #include <windows.h>
+#endif
 
 namespace ny::log {
 
@@ -92,8 +94,9 @@ namespace ny::log {
         ss << nowIso() << " [" << levelToString(level) << "] " << tag << " - " << msg << "\n";
         const std::string out = ss.str();
 
-        // OutputDebugString (DebugView / Visual Studio)
+#if defined(_WIN32)
         OutputDebugStringA(out.c_str());
+#endif
 
         // File
         if (g_ofs.is_open()) {

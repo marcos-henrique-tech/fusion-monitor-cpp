@@ -17,6 +17,12 @@
 #include <QStandardPaths>
 #include <QtGlobal>
 
+#if defined(__APPLE__)
+#include "mac/MacProcessProbe.hpp"
+#include "mac/app/MacAppClassification.hpp"
+#endif
+
+#if defined(_WIN32)
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
@@ -24,8 +30,6 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-
-#if defined(_WIN32)
 #include <windows.h>
 #include <psapi.h>
 #include <tlhelp32.h>
@@ -44,6 +48,7 @@ struct ActiveWindowInfo final {
     qint64 processId{0};
     QString title;
     QString executablePath;
+    QString bundleId;
     bool fullscreen{false};
 };
 
@@ -279,23 +284,16 @@ std::optional<ActiveWindowInfo> detectActiveWindowInfo() {
     info.executablePath = QFileInfo(QStringLiteral("/proc/%1/exe").arg(info.processId)).symLinkTarget();
     return info.processId > 0 ? std::optional<ActiveWindowInfo>(info) : std::nullopt;
 #elif defined(__APPLE__)
-    const QString output = runProcessOutput(
-        QStringLiteral("/usr/bin/osascript"),
-        { QStringLiteral("-e"), QStringLiteral("tell application \"System Events\" to get unix id of first application process whose frontmost is true") }
-    );
-    bool ok = false;
-    const qint64 pid = output.toLongLong(&ok);
-    if (!ok || pid <= 0) {
+    const auto front = ny::ui::services::mac::frontmostApplication();
+    if (!front || front->processId <= 0) {
         return std::nullopt;
     }
-
     ActiveWindowInfo info;
-    info.processId = pid;
-    info.title = runProcessOutput(
-        QStringLiteral("/usr/bin/osascript"),
-        { QStringLiteral("-e"), QStringLiteral("tell application \"System Events\" to get name of first application process whose frontmost is true") }
-    );
-    info.executablePath = runProcessOutput(QStringLiteral("/bin/ps"), { QStringLiteral("-p"), QString::number(pid), QStringLiteral("-o"), QStringLiteral("comm=") });
+    info.processId = front->processId;
+    info.title = front->name;
+    info.executablePath = front->executablePath;
+    info.bundleId = front->bundleId;
+    info.fullscreen = front->fullscreen;
     return info;
 #elif defined(_WIN32)
     const HWND foregroundWindow = GetForegroundWindow();
@@ -408,7 +406,8 @@ int heuristicScore(const QString& processName, const QString& executablePath, co
         QStringLiteral("/wineprefixes/"),
         QStringLiteral("\\steamapps\\common\\"),
         QStringLiteral("\\games\\"),
-        QStringLiteral(".app/contents/macos/"),
+        // Não usar ".app/contents/macos/": no macOS isso casa com quase todo app e
+        // estourava o limiar (score +6 ≥ 5) — IDEs, Monitor de Atividade, etc.
         QStringLiteral("/home/"), // binários de jogos na home (lutris, etc.)
     };
     if (containsAny(identity, pathHints)) {
@@ -492,7 +491,9 @@ void considerCandidate(
     const qint64 rssKb,
     const std::optional<ActiveWindowInfo>& activeWindowInfo,
     const KnownGamesCatalog& catalog,
-    const float gpuUsagePercent
+    const float gpuUsagePercent,
+    const QString& bundleId = {},
+    const bool sustainedHighGpu = false
 ) {
     // Launchers, web helpers e processos auxiliares ficam na pasta de instalação dos
     // launchers e casavam com o catálogo de jogos instalados (ex.: UplayWebCore.exe),
@@ -518,11 +519,37 @@ void considerCandidate(
         }
     }
 
-    int score = heuristicScore(processName, executablePath, cmdline, rssKb);
-    const bool installedMatch = matchesInstalledGame(processName, executablePath, catalog);
     const bool activeMatch = activeWindowInfo.has_value() && activeWindowInfo->processId == pid;
     const bool fullscreenDetected = activeMatch && activeWindowInfo->fullscreen;
     const bool highGpuActivity = activeMatch && gpuUsagePercent >= 55.0f;
+
+#if defined(__APPLE__)
+    ny::infra::mac::app::AppIdentity identity;
+    identity.bundleId = bundleId.toStdString();
+    if (identity.bundleId.empty() && activeMatch) {
+        identity.bundleId = activeWindowInfo->bundleId.toStdString();
+    }
+    identity.processName = processName.toStdString();
+    identity.executablePath = executablePath.toStdString();
+    ny::infra::mac::app::resolveBundleMetadata(identity);
+    if (ny::infra::mac::app::isDeniedNonGame(identity)
+        || ny::infra::mac::app::isNonGameCategory(identity.category)) {
+        return;
+    }
+    const bool installedMatch = matchesInstalledGame(processName, executablePath, catalog);
+    const auto admission = ny::infra::mac::app::admitAsGame(
+        identity, installedMatch, fullscreenDetected, activeMatch && sustainedHighGpu);
+    if (admission == ny::infra::mac::app::GameAdmission::Denied
+        || admission == ny::infra::mac::app::GameAdmission::Rejected) {
+        return;
+    }
+    int score = 5;
+#else
+    (void)bundleId;
+    (void)sustainedHighGpu;
+    const bool installedMatch = matchesInstalledGame(processName, executablePath, catalog);
+    int score = heuristicScore(processName, executablePath, cmdline, rssKb);
+#endif
 
     if (installedMatch) {
         score += 5;
@@ -551,6 +578,13 @@ void considerCandidate(
     if (activeMatch && !activeWindowInfo->title.isEmpty()) {
         state.gameName = activeWindowInfo->title;
     }
+#if defined(__APPLE__)
+    if (admission == ny::infra::mac::app::GameAdmission::AcceptedStrongHeuristic) {
+        state.detectionReason = QStringLiteral("tela cheia • GPU alta sustentada");
+    } else if (ny::infra::mac::app::isGameCategory(identity.category) && !installedMatch) {
+        state.detectionReason = QStringLiteral("categoria de jogo");
+    } else
+#endif
     if (installedMatch && fullscreenDetected && highGpuActivity) {
         state.detectionReason = QStringLiteral("instalado • tela cheia • GPU alta");
     } else if (fullscreenDetected && highGpuActivity) {
@@ -674,6 +708,7 @@ GameDetectionService::GameDetectionService(QObject* parent)
     : QObject(parent)
 {
     m_pollTimer.setInterval(2500);
+    m_pollTimer.setTimerType(Qt::CoarseTimer);
     connect(&m_pollTimer, &QTimer::timeout, this, &GameDetectionService::poll);
 }
 
@@ -700,14 +735,27 @@ void GameDetectionService::stop() {
 
 void GameDetectionService::setGpuUsagePercent(const float percent) {
     const float boundedPercent = qBound(0.0f, percent, 100.0f);
+    if (boundedPercent >= 55.0f) {
+        if (!m_highGpuSince.isValid()) {
+            m_highGpuSince.start();
+        }
+    } else {
+        m_highGpuSince.invalidate();
+    }
     if (qFuzzyCompare(m_lastGpuUsagePercent, boundedPercent)) {
         return;
     }
 
     m_lastGpuUsagePercent = boundedPercent;
+#if defined(__APPLE__)
+    // No macOS a admissão por GPU exige 3 s sustentados; o timer de 2,5 s basta.
+    // Poll a cada variação de GPU (várias vezes por segundo) era o maior custo.
+    (void)0;
+#else
     if (m_pollTimer.isActive()) {
         poll();
     }
+#endif
 }
 
 bool GameDetectionService::isRunning() const {
@@ -768,40 +816,19 @@ GameDetectionService::DetectionState GameDetectionService::detectGameProcess() c
     Candidate bestCandidate{};
     bestCandidate.state.indexedInstalledGames = catalog.indexedGames;
     const qint64 currentPid = QCoreApplication::applicationPid();
-
-    QProcess process;
-    process.start(
-        QStringLiteral("/bin/ps"),
-        { QStringLiteral("-axo"), QStringLiteral("pid=,comm=,rss=,command=") }
-    );
-    if (!process.waitForFinished(1200)) {
-        return {};
+    // Só apps com UI (NSWorkspace). Varredura de todos os pids + heurística de
+    // strings no caminho era o maior custo de CPU no macOS.
+    const auto processes = ny::ui::services::mac::listGuiApplications(currentPid);
+    const bool sustainedGpu = m_highGpuSince.isValid() && m_highGpuSince.elapsed() >= 3000;
+    for (const auto& proc : processes) {
+        const QString cmdline = proc.executablePath;
+        const QString bundle = !proc.bundleId.isEmpty() ? proc.bundleId
+            : ((activeWindowInfo && activeWindowInfo->processId == proc.processId)
+                   ? activeWindowInfo->bundleId : QString{});
+        considerCandidate(bestCandidate, proc.processName, proc.executablePath, cmdline,
+                          proc.processId, proc.rssKb, activeWindowInfo, catalog, m_lastGpuUsagePercent,
+                          bundle, sustainedGpu);
     }
-
-    const QString output = QString::fromUtf8(process.readAllStandardOutput());
-    const QStringList lines = output.split('\n', Qt::SkipEmptyParts);
-    static const QRegularExpression lineRe(QStringLiteral(R"(^\s*(\d+)\s+(\S+)\s+(\d+)\s+(.*)$)"));
-
-    for (const QString& line : lines) {
-        const auto match = lineRe.match(line);
-        if (!match.hasMatch()) {
-            continue;
-        }
-
-        bool pidOk = false;
-        const qint64 pid = match.captured(1).toLongLong(&pidOk);
-        if (!pidOk || pid <= 0 || pid == currentPid) {
-            continue;
-        }
-
-        const QString executablePath = match.captured(2).trimmed();
-        const QString processName = QFileInfo(executablePath).fileName();
-        const qint64 rssKb = match.captured(3).toLongLong();
-        const QString cmdline = match.captured(4).trimmed();
-
-        considerCandidate(bestCandidate, processName, executablePath, cmdline, pid, rssKb, activeWindowInfo, catalog, m_lastGpuUsagePercent);
-    }
-
     return bestCandidate.state;
 #elif defined(_WIN32)
     Candidate bestCandidate{};

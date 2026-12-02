@@ -5,6 +5,7 @@
  */
 
 #include "MacCPUProvider.hpp"
+#include "mac/sensors/cpu/MacCpuFrequencySensor.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -15,7 +16,7 @@ namespace ny::infra::mac {
         std::unique_ptr<ny::infra::mac::sensor::MacCpuInfoSensor> infoSensor,
         std::unique_ptr<ny::infra::common::ICpuFrequencySensor> frequencySensor,
         std::unique_ptr<ny::infra::common::ICpuUsageSensor> usageSensor,
-        std::unique_ptr<ny::infra::common::ICpuTemperatureSensor> temperatureSensor
+        std::unique_ptr<ny::infra::mac::sensor::MacCpuTemperatureSensor> temperatureSensor
     )
         : m_infoSensor(std::move(infoSensor))
         , m_frequencySensor(std::move(frequencySensor))
@@ -39,7 +40,19 @@ namespace ny::infra::mac {
         info.temperatureCelsius = m_temperatureSensor->readAverageTemperatureCelsius();
         info.averageFrequencyMHz = m_frequencySensor->readAverageFrequencyMHz();
         info.usagePercent = m_usageSensor->readTotalUsagePercent();
-        info.powerWatts = std::nullopt;
+        info.powerWatts = m_temperatureSensor->packagePowerWatts();
+        info.coreTemperaturesCelsius = m_temperatureSensor->readPerCoreTemperatureCelsius();
+        if (info.temperatureCelsius > 0.0) {
+            info.packageTemperatureCelsius = info.temperatureCelsius;
+        }
+        info.fans = m_temperatureSensor->fans();
+        info.sensorSource = m_temperatureSensor->source();
+        if (const auto* freq = dynamic_cast<ny::infra::mac::sensor::MacCpuFrequencySensor*>(m_frequencySensor.get())) {
+            if (!freq->source().empty()) {
+                if (!info.sensorSource.empty()) info.sensorSource += "; ";
+                info.sensorSource += "freq: " + freq->source();
+            }
+        }
 
         const auto frequencies = m_frequencySensor->readPerThreadFrequencyMHz();
         const auto usage = m_usageSensor->readPerThreadUsagePercent();

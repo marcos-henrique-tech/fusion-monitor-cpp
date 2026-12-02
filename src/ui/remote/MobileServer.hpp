@@ -28,6 +28,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QStringList>
+#include <QTimer>
 
 namespace ny::ui::app {
 class MonitorRuntime;
@@ -92,6 +93,10 @@ public:
     [[nodiscard]] PairingManager& pairing() const { return *m_pairing; }
     [[nodiscard]] QList<ClientInfo> connectedClients() const;
 
+    /// Reanuncia o mDNS e, se o socket tiver caído, tenta ouvir de novo
+    /// (sleep/wake ou troca de rede). Não derruba clientes já ligados.
+    void recoverAfterNetworkOrPowerChange();
+
 signals:
     void stateChanged();
     void clientsChanged();
@@ -147,6 +152,8 @@ private:
     QHash<quint64, Client>               m_clients;
     int                                  m_desktopIntervalMs;
     QString                              m_lastError;
+    QTimer*                              m_keepaliveTimer{nullptr};
+    void sendKeepalivePings();
 };
 
 } // namespace ny::ui::remote

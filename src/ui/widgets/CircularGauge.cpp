@@ -9,6 +9,7 @@
 #include <QPen>
 #include <algorithm>
 
+#include "app/ThemeAppearance.hpp"
 namespace ny::ui::widgets {
 
 CircularGauge::CircularGauge(QWidget* parent)
@@ -85,7 +86,8 @@ void CircularGauge::paintEvent(QPaintEvent*) {
     const int valQt   = -static_cast<int>((m_percent / 100.0f) * kSpanDeg * 16);
 
     // ── Track ─────────────────────────────────────────────────────────────
-    p.setPen(QPen(QColor(0x0D, 0x1C, 0x2C), arcW, Qt::SolidLine, Qt::FlatCap));
+    const auto tp = ny::ui::app::themePaint();
+    p.setPen(QPen(tp.track, arcW, Qt::SolidLine, Qt::FlatCap));
     p.setBrush(Qt::NoBrush);
     p.drawArc(arcRect, startQt, fullQt);
 
@@ -137,18 +139,18 @@ void CircularGauge::paintEvent(QPaintEvent*) {
     // [secondaryTitle] cy + R*0.64   → "CLOCK"        tiny, muted
     // [secondaryValue] cy + R*0.87   → "1855 MHz"     medium, white
 
-    drawC(m_primaryTitle, szTiny, false, QColor(0x34, 0x52, 0x6A), cy - innerR * 0.60);
+    drawC(m_primaryTitle, szTiny, false, tp.mutedText, cy - innerR * 0.60);
     drawC(m_primaryValue, szBig,  true,  m_color,                   cy - innerR * 0.10);
 
     // Divisor horizontal fino
-    p.setPen(QPen(QColor(0x12, 0x22, 0x32), 1));
+    p.setPen(QPen(tp.hairline, 1));
     p.drawLine(QPointF(cx - innerR * 0.52, cy + innerR * 0.26),
                QPointF(cx + innerR * 0.52, cy + innerR * 0.26));
 
     drawC(QString::number(static_cast<int>(m_percent)) + "%",
-          szSmall, false, QColor(0x48, 0x68, 0x84), cy + innerR * 0.43);
+          szSmall, false, tp.secondaryText, cy + innerR * 0.43);
 
-    drawC(m_secondaryTitle, szTiny, false, QColor(0x34, 0x52, 0x6A), cy + innerR * 0.64);
+    drawC(m_secondaryTitle, szTiny, false, tp.mutedText, cy + innerR * 0.64);
 
     const QString secLine = m_secondaryValue
         + (m_secondaryUnit.isEmpty() ? QString() : " " + m_secondaryUnit);

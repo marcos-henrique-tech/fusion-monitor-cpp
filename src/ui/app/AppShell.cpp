@@ -8,15 +8,18 @@
 
 #include <QApplication>
 #include <QAction>
+#include <QActionGroup>
 #include <QDateTime>
 #include <QDebug>
 #include <QFile>
 #include <QGuiApplication>
 #include <QMenu>
+#include <QMessageBox>
 #include <QSessionManager>
 #include <QSettings>
 #include <QStyle>
 #include <QSystemTrayIcon>
+#include <QTimer>
 
 #if defined(Q_OS_WIN)
 #ifndef NOMINMAX
@@ -26,12 +29,20 @@
 #endif
 
 #include "AppIcons.hpp"
+#include "ThemeAppearance.hpp"
 #include "MonitorRuntime.hpp"
 #include "qt/MainWindow.hpp"
 #include "qt/MobilePairingDialog.hpp"
 #include "remote/PairingManager.hpp"
 #include "remote/PairingQr.hpp"
 #include "services/OverlayRuntimeController.hpp"
+
+#if defined(Q_OS_MACOS)
+#include "mac/MacAppIntegration.hpp"
+#include "mac/MacLoginItem.hpp"
+#include "mac/sensors/cpu/MacCpuFrequencySensor.hpp"
+#include "mac/smc/MacSmcClient.hpp"
+#endif
 
 namespace ny::ui::app {
 
@@ -68,11 +79,12 @@ AppShell::AppShell(const LaunchOptions& options, QObject* parent)
     , m_options(options)
 {
     QApplication::setQuitOnLastWindowClosed(false);   // quem decide sair é o AppShell
+    registerBundledFonts();
     // Logo FM+ (janela/barra de tarefas/bandeja) conforme o tema da barra de tarefas.
     m_themeWatcher = new ShellThemeWatcher(this);
     QApplication::setWindowIcon(AppIcons::appIcon(m_themeWatcher->current()));
     connect(m_themeWatcher, &ShellThemeWatcher::themeChanged, this, &AppShell::applyIcons);
-    applyTheme();
+    applyAppearanceStyleSheet();
 
     m_runtime = std::make_unique<MonitorRuntime>();
     connect(m_runtime.get(), &MonitorRuntime::frameMetricsUpdated, this, &AppShell::updateTrayToolTip);
@@ -96,6 +108,10 @@ AppShell::AppShell(const LaunchOptions& options, QObject* parent)
         }
     });
 
+#if defined(Q_OS_MACOS)
+    setupMacIntegration();
+#endif
+
     const bool startHidden = m_options.background || m_options.headless;
     if (!startHidden) {
         showMainWindow();
@@ -107,6 +123,7 @@ AppShell::AppShell(const LaunchOptions& options, QObject* parent)
 }
 
 AppShell::~AppShell() {
+    setWindowLiveConsumer(false);
     // Visões primeiro; depois o servidor mobile (avisa os clientes); o runtime (e a
     // sessão ETW) por último.
     m_mobileDialog.reset();
@@ -118,13 +135,20 @@ AppShell::~AppShell() {
     m_runtime.reset();
 }
 
-void AppShell::applyTheme() {
-    QFile file(QStringLiteral(":/styles/theme.qss"));
-    if (file.open(QFile::ReadOnly | QFile::Text)) {
-        qApp->setStyleSheet(QString::fromUtf8(file.readAll()));
-    } else {
-        qWarning().noquote() << "[App] não foi possível carregar o tema :/styles/theme.qss";
+void AppShell::setWindowLiveConsumer(const bool live) {
+#if defined(Q_OS_MACOS)
+    if (live == m_windowLiveConsumer) {
+        return;
     }
+    m_windowLiveConsumer = live;
+    if (live) {
+        ny::infra::mac::sensor::MacCpuFrequencySensor::addLiveConsumer();
+    } else {
+        ny::infra::mac::sensor::MacCpuFrequencySensor::removeLiveConsumer();
+    }
+#else
+    m_windowLiveConsumer = live;
+#endif
 }
 
 void AppShell::setupTray() {
@@ -133,13 +157,55 @@ void AppShell::setupTray() {
     connect(openAction, &QAction::triggered, this, &AppShell::showMainWindow);
     QAction* mobileAction = m_trayMenu->addAction(QStringLiteral("Conectar celular…"));
     connect(mobileAction, &QAction::triggered, this, &AppShell::showMobilePairing);
+
+#if defined(Q_OS_MACOS)
+    m_trayMenu->addSeparator();
+    m_loginItemAction = m_trayMenu->addAction(QStringLiteral("Iniciar ao entrar no login"));
+    m_loginItemAction->setCheckable(true);
+    syncLoginItemAction();
+    connect(m_loginItemAction, &QAction::triggered, this, [this](bool checked) {
+        QString error;
+        if (!mac::MacLoginItem::setEnabled(checked, &error)) {
+            qWarning().noquote() << "[App] item de login:" << error;
+            QMessageBox::warning(m_window.get(), QStringLiteral("Iniciar no login"),
+                                 error.isEmpty() ? QStringLiteral("Não foi possível alterar o item de login.") : error);
+        } else if (!error.isEmpty()) {
+            QMessageBox::information(m_window.get(), QStringLiteral("Iniciar no login"), error);
+        }
+        syncLoginItemAction();
+    });
+
+    QMenu* appearMenu = m_trayMenu->addMenu(QStringLiteral("Aparência"));
+    auto* group = new QActionGroup(appearMenu);
+    group->setExclusive(true);
+    const auto current = appearanceMode();
+    struct Item { AppearanceMode mode; const char* label; };
+    for (const Item item : {
+             Item{AppearanceMode::System, "Sistema"},
+             Item{AppearanceMode::Dark, "Escuro"},
+             Item{AppearanceMode::Light, "Claro"},
+         }) {
+        QAction* action = appearMenu->addAction(QString::fromUtf8(item.label));
+        action->setCheckable(true);
+        action->setChecked(current == item.mode);
+        group->addAction(action);
+        connect(action, &QAction::triggered, this, [this, mode = item.mode]() {
+            setAppearanceMode(mode);
+            applyIcons();
+        });
+    }
+#endif
+
     m_trayMenu->addSeparator();
     QAction* quitAction = m_trayMenu->addAction(QStringLiteral("Sair"));
     connect(quitAction, &QAction::triggered, this, &AppShell::quit);
 
     // Sem ícone o QSystemTrayIcon não aparece ("setVisible: No Icon set") e o X esconderia
     // a janela sem ter onde reabrir. Se a logo FM+ faltar nos recursos, usa um ícone padrão.
-    QIcon trayIcon = QApplication::windowIcon();
+    QIcon trayIcon = AppIcons::menuBarIcon(m_themeWatcher->current());
+    if (trayIcon.isNull()) {
+        trayIcon = QApplication::windowIcon();
+    }
     if (trayIcon.isNull()) {
         qWarning().noquote() << "[App] logo FM+ ausente nos recursos; usando ícone padrão na bandeja";
         trayIcon = QApplication::style()->standardIcon(QStyle::SP_ComputerIcon);
@@ -186,7 +252,10 @@ void AppShell::showMainWindow() {
         connect(m_window.get(), &ny::ui::qt::MainWindow::quitRequested, this, &AppShell::quit);
         connect(m_window.get(), &ny::ui::qt::MainWindow::mobileRequested, this, &AppShell::showMobilePairing);
         connect(m_window.get(), &ny::ui::qt::MainWindow::hiddenToTray, this, &AppShell::showCloseToTrayHintOnce);
-        connect(m_window.get(), &ny::ui::qt::MainWindow::hiddenToTray, this, []() { setOwnConsoleVisible(false); });
+        connect(m_window.get(), &ny::ui::qt::MainWindow::hiddenToTray, this, [this]() {
+            setOwnConsoleVisible(false);
+            setWindowLiveConsumer(false);
+        });
         m_window->setWindowIcon(QApplication::windowIcon());
         qInfo().noquote() << "[App] janela principal criada";
     }
@@ -194,6 +263,7 @@ void AppShell::showMainWindow() {
     m_window->showNormal();
     m_window->raise();
     m_window->activateWindow();
+    setWindowLiveConsumer(true);
 }
 
 void AppShell::applyIcons() {
@@ -203,7 +273,7 @@ void AppShell::applyIcons() {
     }
     QApplication::setWindowIcon(icon);
     if (m_tray) {
-        m_tray->setIcon(icon);
+        m_tray->setIcon(AppIcons::menuBarIcon(m_themeWatcher->current()));
     }
     if (m_window) {
         m_window->setWindowIcon(icon);
@@ -282,5 +352,68 @@ void AppShell::showCloseToTrayHintOnce() {
         QSystemTrayIcon::Information,
         4000);
 }
+
+#if defined(Q_OS_MACOS)
+
+void AppShell::setupMacIntegration() {
+    if (m_options.headless) {
+        return;
+    }
+    m_macRecoverTimer = new QTimer(this);
+    m_macRecoverTimer->setSingleShot(true);
+    m_macRecoverTimer->setInterval(800);
+    connect(m_macRecoverTimer, &QTimer::timeout, this, &AppShell::onMacWakeOrNetwork);
+
+    m_macIntegration = new mac::MacAppIntegration(this);
+    connect(m_macIntegration, &mac::MacAppIntegration::dockReopenRequested, this, &AppShell::onMacDockReopen);
+    connect(m_macIntegration, &mac::MacAppIntegration::applicationBecameActive, this, &AppShell::onMacReopen);
+    connect(m_macIntegration, &mac::MacAppIntegration::systemDidWake, this, &AppShell::scheduleMacRecover);
+    connect(m_macIntegration, &mac::MacAppIntegration::networkPathChanged, this, &AppShell::scheduleMacRecover);
+    m_macIntegration->install();
+}
+
+void AppShell::onMacReopen() {
+    if (m_options.headless) {
+        return;
+    }
+    // DidBecomeActive no arranque --background não deve criar a janela.
+    if (m_window && (m_window->isHidden() || m_window->isMinimized())) {
+        showMainWindow();
+    }
+}
+
+void AppShell::onMacDockReopen() {
+    if (m_options.headless) {
+        return;
+    }
+    qInfo().noquote() << "[App] reabertura pedida pelo Dock";
+    showMainWindow();
+}
+
+void AppShell::scheduleMacRecover() {
+    if (m_macRecoverTimer) {
+        m_macRecoverTimer->start();
+    }
+}
+
+void AppShell::onMacWakeOrNetwork() {
+    ny::infra::mac::smc::MacSmcClient::reopenAll();
+    if (m_mobile) {
+        m_mobile->recoverAfterNetworkOrPowerChange();
+    }
+    qInfo().noquote() << "[App] sleep/wake ou rede: SMC reaberto e anúncio mobile refeito";
+}
+
+void AppShell::syncLoginItemAction() {
+    if (!m_loginItemAction) {
+        return;
+    }
+    const bool enabled = mac::MacLoginItem::isEnabled();
+    const QSignalBlocker blocker(m_loginItemAction);
+    m_loginItemAction->setChecked(enabled);
+    m_loginItemAction->setToolTip(mac::MacLoginItem::statusText());
+}
+
+#endif
 
 } // namespace ny::ui::app

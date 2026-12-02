@@ -16,6 +16,10 @@
 #include <QJsonDocument>
 #include <QNetworkInterface>
 #include <QSettings>
+
+#if defined(Q_OS_MACOS)
+#include "mac/sensors/cpu/MacCpuFrequencySensor.hpp"
+#endif
 #include <QTimer>
 
 #include "app/MonitorRuntime.hpp"
@@ -28,6 +32,25 @@
 #include "services/MetricsHub.hpp"
 
 namespace ny::ui::remote {
+
+#if defined(Q_OS_MACOS)
+namespace {
+    int g_macMobileLive = 0;
+    void syncMacFrequencyConsumer(int authenticated) {
+        const int want = authenticated > 0 ? 1 : 0;
+        if (want == g_macMobileLive) {
+            return;
+        }
+        if (want) {
+            ny::infra::mac::sensor::MacCpuFrequencySensor::addLiveConsumer();
+        } else {
+            ny::infra::mac::sensor::MacCpuFrequencySensor::removeLiveConsumer();
+        }
+        g_macMobileLive = want;
+    }
+}
+#endif
+
 
 // ── Adaptador IMetricsPublisher (chamado na thread de coleta do MetricsHub) ─────
 class SnapshotPublisher final : public ny::domain::metrics::IMetricsPublisher {
@@ -221,11 +244,38 @@ bool MobileServer::start() {
     qInfo().noquote() << "[Mobile] servidor ouvindo em" << bind.toString() << "porta" << m_ws->serverPort()
                       << "caminho" << kPath;
     advertise();
+    if (!m_keepaliveTimer) {
+        m_keepaliveTimer = new QTimer(this);
+        m_keepaliveTimer->setInterval(15000);
+        connect(m_keepaliveTimer, &QTimer::timeout, this, &MobileServer::sendKeepalivePings);
+    }
+    m_keepaliveTimer->start();
     emit stateChanged();
     return true;
 }
 
+void MobileServer::sendKeepalivePings() {
+    if (!m_ws) {
+        return;
+    }
+    // Ping da aplicação (JSON), não o frame de controle RFC 6455 — clientes
+    // antigos (Android 4.x / HP 7.1) encerram a ligação ao receber opcode 0x9.
+    for (auto it = m_clients.cbegin(); it != m_clients.cend(); ++it) {
+        send(it.key(), QJsonObject{
+            {QStringLiteral("type"), QStringLiteral("ping")},
+            {QStringLiteral("serverTs"), QDateTime::currentMSecsSinceEpoch()},
+        });
+    }
+}
+
 void MobileServer::stop(const QString& reason) {
+    if (m_keepaliveTimer) {
+        m_keepaliveTimer->stop();
+    }
+#if defined(Q_OS_MACOS)
+    syncMacFrequencyConsumer(0);
+#endif
+
     if (!m_ws) {
         return;
     }
@@ -259,6 +309,18 @@ void MobileServer::stop(const QString& reason) {
         emit clientsChanged();
     }
     emit stateChanged();
+}
+
+void MobileServer::recoverAfterNetworkOrPowerChange() {
+    if (!isEnabled() || m_options.disabledByCli) {
+        return;
+    }
+    if (!isRunning()) {
+        qInfo().noquote() << "[Mobile] recuperando servidor após sleep/rede";
+        start();
+        return;
+    }
+    advertise();
 }
 
 void MobileServer::advertise() {
@@ -436,6 +498,16 @@ void MobileServer::onClientDisconnected(const quint64 id) {
             recomputeInterval(QStringLiteral("client-disconnected"));
         }
         emit clientsChanged();
+#if defined(Q_OS_MACOS)
+    {
+        int authed = 0;
+        for (const auto& cl : m_clients) {
+            if (cl.authenticated) ++authed;
+        }
+        syncMacFrequencyConsumer(authed);
+    }
+#endif
+
         emit stateChanged();
     }
 }
@@ -469,6 +541,7 @@ void MobileServer::onTextMessage(const quint64 id, const QByteArray& utf8) {
 
     if (type == QLatin1String("hello"))       { handleHello(id, c, msg); return; }
     if (type == QLatin1String("ping"))        { handlePing(id, msg); return; }
+    if (type == QLatin1String("pong"))        { return; }   // resposta ao ping JSON do servidor; lastSeen já no WebSocket
     if (type == QLatin1String("pair"))        { handlePair(id, c, msg); return; }
     if (type == QLatin1String("auth"))        { handleAuth(id, c, msg); return; }
 
@@ -602,6 +675,15 @@ void MobileServer::completeAuth(const quint64 id, Client& c, const QString& devi
     updatePublisherState();
     emit clientsChanged();
     emit stateChanged();
+#if defined(Q_OS_MACOS)
+    {
+        int live = 0;
+        for (const auto& cl : m_clients) {
+            if (cl.authenticated) ++live;
+        }
+        syncMacFrequencyConsumer(live);
+    }
+#endif
 }
 
 void MobileServer::handleSetInterval(const quint64 id, Client& c, const QJsonObject& msg) {

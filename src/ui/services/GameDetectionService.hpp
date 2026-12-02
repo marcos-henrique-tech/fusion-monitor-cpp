@@ -10,6 +10,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QElapsedTimer>
 #include <QTimer>
 
 namespace ny::ui::services {
@@ -49,6 +50,7 @@ private:
     QTimer m_pollTimer;
     DetectionState m_state;
     float m_lastGpuUsagePercent{0.0f};
+    QElapsedTimer m_highGpuSince; ///< GPU ≥ 55% de forma contínua (macOS)
 };
 
 } // namespace ny::ui::services

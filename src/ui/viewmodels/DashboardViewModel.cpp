@@ -129,10 +129,17 @@ namespace ny::ui::viewmodels {
                 : QString();
         } else {
             m_cpuData.temperature = QStringLiteral("Sem sensor");
+#if defined(Q_OS_MACOS)
+            m_cpuData.temperatureHint = QStringLiteral(
+                "O AppleSMC/VirtualSMC não expôs uma chave de temperatura neste sistema. "
+                "No Hackintosh isso costuma exigir o plugin SMCProcessor (VirtualSMC). "
+                "Macs com Apple Silicon não publicam essas chaves da mesma forma.");
+#else
             m_cpuData.temperatureHint = QStringLiteral(
                 "Este processador não expõe a temperatura sem um driver. Instale o PawnIO "
                 "(https://pawnio.eu ou winget install -e --id namazso.PawnIO) para ler o sensor do pacote. "
                 "O módulo IntelMSR já vem com o app. A ACL do dispositivo em geral exige executar o app como administrador.");
+#endif
         }
         // Fan da CPU: lida do Super I/O (PawnIO) ou do LHM; a primeira é a da CPU quando identificada.
         if (!cpu.fans.empty()) {

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>pt-BR</string>
+    <key>CFBundleDisplayName</key>
+    <string>NyFusion Monitor</string>
+    <key>CFBundleExecutable</key>
+    <string>NyFusionMonitor</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleIdentifier</key>
+    <string>br.com.nyfari.NyFusionMonitor</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>NyFusion Monitor</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>@PROJECT_VERSION@</string>
+    <key>CFBundleVersion</key>
+    <string>@PROJECT_VERSION@</string>
+    <key>CFBundleGetInfoString</key>
+    <string>NyFusion Monitor @NY_VERSION_DISPLAY@</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2025–2026 Nyfari. Licença GNU GPL-3.0.</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>12.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key>
+    <true/>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>O NyFusion Monitor conta os quadros da janela em primeiro plano para exibir o FPS, sem injetar código no jogo. A captura não é gravada em disco.</string>
+    <key>LSArchitecturePriority</key>
+    <array>
+        <string>x86_64</string>
+    </array>
+</dict>
+</plist>

@@ -7,6 +7,13 @@
 
 #include <QDebug>
 
+#if defined(Q_OS_MACOS)
+#include <arpa/inet.h>
+#include <dns_sd.h>
+
+#include <QSocketNotifier>
+#endif
+
 #if defined(Q_OS_WIN)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -150,7 +157,97 @@ QString ServiceAdvertiser::status() const {
     return m_impl->lastStatus;
 }
 
-#else   // ── Linux/macOS: ainda sem anúncio (ver docs/mobile-protocol.md) ───────────
+#elif defined(Q_OS_MACOS)
+
+struct ServiceAdvertiser::Impl final {
+    DNSServiceRef ref{nullptr};
+    std::unique_ptr<QSocketNotifier> notifier;
+    QString lastStatus{QStringLiteral("inativo")};
+
+    static void DNSSD_API onRegisterComplete(DNSServiceRef, DNSServiceFlags, DNSServiceErrorType errorCode,
+                                             const char* name, const char* /*type*/, const char* /*domain*/,
+                                             void* context) {
+        auto* impl = static_cast<Impl*>(context);
+        if (errorCode == kDNSServiceErr_NoError) {
+            impl->lastStatus = QStringLiteral("anunciado");
+            qInfo().noquote() << "[Mobile] mDNS anunciado:" << QString::fromUtf8(name ? name : "");
+        } else {
+            impl->lastStatus = QStringLiteral("falhou (%1)").arg(errorCode);
+            qWarning().noquote() << "[Mobile] mDNS:" << impl->lastStatus;
+        }
+    }
+};
+
+ServiceAdvertiser::ServiceAdvertiser() : m_impl(std::make_unique<Impl>()) {}
+
+ServiceAdvertiser::~ServiceAdvertiser() {
+    stop();
+}
+
+bool ServiceAdvertiser::start(const QString& instanceName, const quint16 port,
+                              const QList<QPair<QString, QString>>& txt) {
+    stop();
+
+    TXTRecordRef txtRec{};
+    TXTRecordCreate(&txtRec, 0, nullptr);
+    for (const auto& [k, v] : txt) {
+        const QByteArray key = k.toUtf8();
+        const QByteArray val = v.toUtf8();
+        TXTRecordSetValue(&txtRec, key.constData(), static_cast<uint8_t>(qMin(255, val.size())), val.constData());
+    }
+
+    DNSServiceErrorType err = DNSServiceRegister(
+        &m_impl->ref, 0, 0,
+        instanceName.toUtf8().constData(),
+        kServiceType,
+        "local.",
+        nullptr,
+        htons(port),
+        TXTRecordGetLength(&txtRec),
+        TXTRecordGetBytesPtr(&txtRec),
+        &Impl::onRegisterComplete,
+        m_impl.get());
+    TXTRecordDeallocate(&txtRec);
+    if (err != kDNSServiceErr_NoError || !m_impl->ref) {
+        m_impl->ref = nullptr;
+        m_impl->lastStatus = QStringLiteral("falhou: DNSServiceRegister (%1)").arg(err);
+        qWarning().noquote() << "[Mobile] mDNS:" << m_impl->lastStatus;
+        return false;
+    }
+
+    const int fd = DNSServiceRefSockFD(m_impl->ref);
+    m_impl->notifier = std::make_unique<QSocketNotifier>(fd, QSocketNotifier::Read);
+    QObject::connect(m_impl->notifier.get(), &QSocketNotifier::activated, m_impl->notifier.get(),
+                     [impl = m_impl.get()](QSocketDescriptor) {
+                         if (impl->ref) {
+                             DNSServiceProcessResult(impl->ref);
+                         }
+                     });
+    m_impl->lastStatus = QStringLiteral("anunciando");
+    qInfo().noquote() << "[Mobile] mDNS" << instanceName + QLatin1Char('.') + QLatin1String(kServiceType)
+                      << "porta" << port << "->" << m_impl->lastStatus;
+    return true;
+}
+
+void ServiceAdvertiser::stop() {
+    m_impl->notifier.reset();
+    if (m_impl->ref) {
+        DNSServiceRefDeallocate(m_impl->ref);
+        m_impl->ref = nullptr;
+        qInfo().noquote() << "[Mobile] mDNS: anúncio removido";
+    }
+    m_impl->lastStatus = QStringLiteral("inativo");
+}
+
+bool ServiceAdvertiser::isActive() const {
+    return m_impl->ref != nullptr;
+}
+
+QString ServiceAdvertiser::status() const {
+    return m_impl->lastStatus;
+}
+
+#else   // ── Linux: ainda sem anúncio (ver docs/mobile-protocol.md) ───────────
 
 struct ServiceAdvertiser::Impl final {};
 
