@@ -1,6 +1,10 @@
 name: Release verification
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-verify.yml'
   pull_request:
     branches: [main]
     paths:
