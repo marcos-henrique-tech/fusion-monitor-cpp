@@ -70,3 +70,5 @@ um é obtido. Nenhum SDK proprietário é versionado neste repositório.
 - As variantes Regular, Medium, SemiBold e Bold (TTF, Inter 4.1) são embutidas em
   `src/ui/resources/fonts/` e registadas no arranque via `QFontDatabase`.
 - A licença completa está em `src/ui/resources/fonts/OFL.txt`.
+
+**Nota de distribuição:** o instalador Windows inclui o PawnIO_setup.exe oficial como payload, embora o aplicativo não incorpore o driver em seu código. A distribuição deve ser avaliada separadamente; ver docs/release-compliance.md.
