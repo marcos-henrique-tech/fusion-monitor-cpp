@@ -53,3 +53,11 @@ real hardware, and review the release draft. No production publication is
 authorized by a successful verification job alone.
 
 Reference: https://www.gnu.org/licenses/gpl-3.0.en.html (especially sections 4–6).
+
+## Public launch policy
+
+Promote the repository as an open-source alpha for source review and community
+feedback, not as a production-ready or independently audited release. Do not
+advertise binary downloads as install-ready until source/license, final checksum,
+signature and platform checks have been completed. Keep LAN-only connections on
+trusted networks. See README and SECURITY.md for contribution and reporting paths.

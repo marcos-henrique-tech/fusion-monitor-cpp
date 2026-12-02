@@ -26,10 +26,11 @@ um é obtido. Nenhum SDK proprietário é versionado neste repositório.
 
 ## PawnIO (opcional, sensores de CPU / Super I/O no Windows)
 
-- Driver: instalado pelo próprio usuário (`PawnIO_setup.exe`, pawnio.eu). O
-  programa não instala nem redistribui o driver e se comunica com ele apenas
-  pela interface de IOCTL do device (`\Device\PawnIO`), uso coberto pela exceção
-  da licença do PawnIO (GPL-2.0-or-later) para módulos independentes.
+- Driver: o aplicativo se comunica com o PawnIO por IOCTL. O instalador
+  Windows inclui o `PawnIO_setup.exe` oficial como payload e pode executá-lo
+  na instalação para todos os usuários. A distribuição deve ser avaliada
+  separadamente, incluindo licenças, exceções e código-fonte correspondente
+  da versão efetivamente incluída.
 - Módulos `IntelMSR.bin` e `LpcIO.bin` (projeto PawnIO.Modules, **LGPL-2.1**):
   baixados no configure (`NY_FETCH_PAWNIO_MODULES`, versão fixa e verificada
   por SHA-256) e copiados para `bin/<config>/pawnio/` junto com o `COPYING`.
@@ -71,4 +72,3 @@ um é obtido. Nenhum SDK proprietário é versionado neste repositório.
   `src/ui/resources/fonts/` e registadas no arranque via `QFontDatabase`.
 - A licença completa está em `src/ui/resources/fonts/OFL.txt`.
 
-**Nota de distribuição:** o instalador Windows inclui o PawnIO_setup.exe oficial como payload, embora o aplicativo não incorpore o driver em seu código. A distribuição deve ser avaliada separadamente; ver docs/release-compliance.md.
