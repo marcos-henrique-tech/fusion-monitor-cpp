@@ -74,6 +74,7 @@ private:
     QSize m_sizeHint { 120, 40 };
     QSize m_minimumSizeHint { 60, 24 };
     std::deque<float> m_data;
+    int m_equalRun { 0 };   ///< pontos iguais consecutivos no fim da série
 };
 
 } // namespace ny::ui::widgets

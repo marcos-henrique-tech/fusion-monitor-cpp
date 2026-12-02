@@ -17,10 +17,19 @@
 #include <QStandardPaths>
 #include <QtGlobal>
 
+#include <algorithm>
+#include <cstdint>
+#include <iterator>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
 #if defined(_WIN32)
 #include <windows.h>
 #include <psapi.h>
 #include <tlhelp32.h>
+#include <winternl.h>
 #endif
 
 namespace ny::ui::services {
@@ -567,6 +576,98 @@ void considerCandidate(
         bestCandidate.rssKb = rssKb;
     }
 }
+
+#if defined(_WIN32)
+/// Dados de um processo que não mudam enquanto ele vive (caminho do executável, casamento com
+/// jogos instalados e pontuação-base da heurística). Evita reabrir ~todos os processos e
+/// refazer centenas de buscas de substring a cada varredura (que roda a cada leitura de GPU).
+struct WinProcessInfo final {
+    std::wstring name;
+    DWORD parentPid{0};
+    QString executablePath;
+    bool pathResolved{false};
+    int pathAttempts{0};
+    bool installedMatch{false};
+    int baseScore{0};            ///< heuristicScore sem o bônus de memória (rssKb = 0)
+    std::uint64_t generation{0};
+};
+
+/// Falhas ao abrir o processo (protegido/acesso negado) são repetidas poucas vezes, depois
+/// o nome do processo vale como caminho, igual ao comportamento anterior.
+constexpr int kMaxPathAttempts = 3;
+
+/// Uma linha da lista de processos do sistema.
+struct WinProcessRow final {
+    DWORD pid{0};
+    DWORD parentPid{0};
+    std::wstring_view name;
+    qint64 workingSetKb{-1};     ///< -1: não veio na enumeração (ler com GetProcessMemoryInfo)
+};
+
+/// Enumera os processos com uma única chamada a NtQuerySystemInformation e um buffer reutilizado:
+/// o CreateToolhelp32Snapshot + Process32Next custava ~3x mais (cópia em seção + mapeamentos) e
+/// rodava a cada leitura de GPU. Sem a função, cai no Toolhelp (mesmos dados).
+template <typename Fn>
+bool enumerateProcesses(Fn&& fn) {
+    using NtQuerySystemInformationFn = LONG(NTAPI*)(ULONG, PVOID, ULONG, PULONG);
+    static const auto ntQuery = reinterpret_cast<NtQuerySystemInformationFn>(
+        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation")));
+    static std::vector<unsigned char> buffer(256 * 1024);
+    constexpr ULONG kSystemProcessInformation = 5;
+    constexpr LONG kStatusInfoLengthMismatch = static_cast<LONG>(0xC0000004);
+
+    if (ntQuery) {
+        for (int attempt = 0; attempt < 4; ++attempt) {
+            ULONG needed = 0;
+            const LONG status = ntQuery(kSystemProcessInformation, buffer.data(), static_cast<ULONG>(buffer.size()), &needed);
+            if (status == kStatusInfoLengthMismatch) {
+                buffer.resize(std::max<size_t>(needed, buffer.size()) + 64 * 1024);
+                continue;
+            }
+            if (status < 0) {
+                break;
+            }
+            const auto* info = reinterpret_cast<const SYSTEM_PROCESS_INFORMATION*>(buffer.data());
+            for (;;) {
+                WinProcessRow row;
+                row.pid = static_cast<DWORD>(reinterpret_cast<ULONG_PTR>(info->UniqueProcessId));
+                row.parentPid = static_cast<DWORD>(reinterpret_cast<ULONG_PTR>(info->Reserved2)); // InheritedFromUniqueProcessId
+                if (info->ImageName.Buffer != nullptr) {
+                    row.name = std::wstring_view(info->ImageName.Buffer, info->ImageName.Length / sizeof(wchar_t));
+                }
+                row.workingSetKb = static_cast<qint64>(info->WorkingSetSize / 1024);
+                fn(row);
+                if (info->NextEntryOffset == 0) {
+                    break;
+                }
+                info = reinterpret_cast<const SYSTEM_PROCESS_INFORMATION*>(
+                    reinterpret_cast<const unsigned char*>(info) + info->NextEntryOffset);
+            }
+            return true;
+        }
+    }
+
+    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(PROCESSENTRY32W);
+    if (!Process32FirstW(snapshot, &entry)) {
+        CloseHandle(snapshot);
+        return false;
+    }
+    do {
+        WinProcessRow row;
+        row.pid = entry.th32ProcessID;
+        row.parentPid = entry.th32ParentProcessID;
+        row.name = entry.szExeFile;
+        fn(row);
+    } while (Process32NextW(snapshot, &entry));
+    CloseHandle(snapshot);
+    return true;
+}
+#endif
 } // namespace
 
 GameDetectionService::GameDetectionService(QObject* parent)
@@ -707,57 +808,87 @@ GameDetectionService::DetectionState GameDetectionService::detectGameProcess() c
     bestCandidate.state.indexedInstalledGames = catalog.indexedGames;
     const DWORD currentPid = static_cast<DWORD>(QCoreApplication::applicationPid());
 
-    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snapshot == INVALID_HANDLE_VALUE) {
-        return {};
-    }
+    // Só a thread principal chama (timer e setGpuUsagePercent).
+    static std::unordered_map<DWORD, WinProcessInfo> processCache;
+    static std::uint64_t generation = 0;
+    ++generation;
+    const qint64 activePid = activeWindowInfo.has_value() ? activeWindowInfo->processId : 0;
 
-    PROCESSENTRY32W entry{};
-    entry.dwSize = sizeof(PROCESSENTRY32W);
-    if (!Process32FirstW(snapshot, &entry)) {
-        CloseHandle(snapshot);
-        return {};
-    }
-
-    do {
-        if (entry.th32ProcessID == 0 || entry.th32ProcessID == currentPid) {
-            continue;
+    const bool listed = enumerateProcesses([&](const WinProcessRow& row) {
+        const DWORD pid = row.pid;
+        if (pid == 0 || pid == currentPid) {
+            return;
         }
 
-        QString processName = QString::fromWCharArray(entry.szExeFile);
-        QString executablePath = processName;
-        qint64 rssKb = 0;
+        auto [cacheIt, inserted] = processCache.try_emplace(pid);
+        WinProcessInfo& info = cacheIt->second;
+        if (inserted || info.parentPid != row.parentPid || info.name != row.name) {
+            info = WinProcessInfo{};          // PID novo ou reaproveitado por outro processo
+            info.name = std::wstring(row.name);
+            info.parentPid = row.parentPid;
+        }
+        info.generation = generation;
 
-        HANDLE processHandle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, entry.th32ProcessID);
-        if (processHandle) {
-            wchar_t pathBuffer[MAX_PATH]{};
-            DWORD bufferSize = MAX_PATH;
-            if (QueryFullProcessImageNameW(processHandle, 0, pathBuffer, &bufferSize)) {
-                executablePath = QString::fromWCharArray(pathBuffer, static_cast<int>(bufferSize));
+        if (!info.pathResolved && info.pathAttempts < kMaxPathAttempts) {
+            const QString processName = QString::fromWCharArray(row.name.data(), static_cast<int>(row.name.size()));
+            QString executablePath = processName;
+            if (const HANDLE processHandle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, pid)) {
+                wchar_t pathBuffer[MAX_PATH]{};
+                DWORD bufferSize = MAX_PATH;
+                if (QueryFullProcessImageNameW(processHandle, 0, pathBuffer, &bufferSize)) {
+                    executablePath = QString::fromWCharArray(pathBuffer, static_cast<int>(bufferSize));
+                    info.pathResolved = true;
+                }
+                CloseHandle(processHandle);
             }
+            ++info.pathAttempts;
+            info.executablePath = executablePath;
+            info.installedMatch = matchesInstalledGame(processName, executablePath, catalog);
+            info.baseScore = heuristicScore(processName, executablePath, QString(), 0);
+        }
 
-            PROCESS_MEMORY_COUNTERS memoryCounters{};
-            if (GetProcessMemoryInfo(processHandle, &memoryCounters, sizeof(memoryCounters))) {
-                rssKb = static_cast<qint64>(memoryCounters.WorkingSetSize / 1024);
+        // Teto da pontuação que considerCandidate poderia atingir: base + bônus de memória (≤ 2)
+        // + jogo instalado (5) + janela ativa (3) + tela cheia (4) + GPU alta (4). Abaixo do
+        // limiar (5) o processo nunca vira candidato: não precisa ler a memória nem avaliar.
+        const bool isActive = static_cast<qint64>(pid) == activePid;
+        const int scoreCeiling = info.baseScore + 2 + (info.installedMatch ? 5 : 0) + (isActive ? 11 : 0);
+        if (scoreCeiling < 5) {
+            return;
+        }
+
+        qint64 rssKb = row.workingSetKb;
+        if (rssKb < 0) {
+            rssKb = 0;
+            if (const HANDLE processHandle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, pid)) {
+                PROCESS_MEMORY_COUNTERS memoryCounters{};
+                if (GetProcessMemoryInfo(processHandle, &memoryCounters, sizeof(memoryCounters))) {
+                    rssKb = static_cast<qint64>(memoryCounters.WorkingSetSize / 1024);
+                }
+                CloseHandle(processHandle);
             }
-
-            CloseHandle(processHandle);
         }
 
         considerCandidate(
             bestCandidate,
-            processName,
-            executablePath,
+            QString::fromWCharArray(row.name.data(), static_cast<int>(row.name.size())),
+            info.executablePath,
             QString(),
-            static_cast<qint64>(entry.th32ProcessID),
+            static_cast<qint64>(pid),
             rssKb,
             activeWindowInfo,
             catalog,
             m_lastGpuUsagePercent
         );
-    } while (Process32NextW(snapshot, &entry));
+    });
+    if (!listed) {
+        return {};
+    }
 
-    CloseHandle(snapshot);
+    // Esquece processos que já terminaram.
+    for (auto it = processCache.begin(); it != processCache.end();) {
+        it = (it->second.generation == generation) ? std::next(it) : processCache.erase(it);
+    }
+
     return bestCandidate.state;
 #else
     return {};

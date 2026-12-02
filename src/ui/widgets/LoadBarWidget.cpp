@@ -16,8 +16,17 @@ LoadBarWidget::LoadBarWidget(QWidget* parent)
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 }
 
-void LoadBarWidget::setBarColor(const QColor& c) { m_color = c; update(); }
-void LoadBarWidget::setPercent(float p)           { m_percent = std::clamp(p, 0.0f, 100.0f); update(); }
+void LoadBarWidget::setBarColor(const QColor& c) {
+    if (m_color == c) return;
+    m_color = c;
+    update();
+}
+void LoadBarWidget::setPercent(float p) {
+    p = std::clamp(p, 0.0f, 100.0f);
+    if (qFuzzyCompare(m_percent, p)) return;
+    m_percent = p;
+    update();
+}
 
 QSize LoadBarWidget::sizeHint() const        { return { 200, 18 }; }
 QSize LoadBarWidget::minimumSizeHint() const { return { 80, 14 }; }
