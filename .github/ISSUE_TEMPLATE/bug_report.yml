@@ -1,0 +1,64 @@
+name: Bug report
+description: Report a reproducible defect in NyFusion Monitor
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Portuguese and English are welcome.
+        Do not include passwords, pairing PINs, QR payloads, tokens, private network addresses or unredacted logs. Report vulnerabilities privately using the Security policy.
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues for duplicates.
+          required: true
+        - label: This is not a security vulnerability report.
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: Application version or commit SHA
+      placeholder: "0.12.0 Alpha"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: "Operating system, version and architecture"
+      placeholder: "Windows 11 x64 or macOS 12 Intel"
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment and relevant hardware
+      description: "Include CPU/GPU, relevant sensor/provider, driver version, privileges, application mode and mobile client version, when relevant."
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Sanitized logs, screenshots or additional context
+      description: Remove all secrets and personal information before posting.

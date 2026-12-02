@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Android companion app
+    url: https://github.com/marcos-henrique-tech/FusionMonitorApp
+    about: Report issues in the corresponding component.
+  - name: Security vulnerability reporting
+    url: https://github.com/marcos-henrique-tech/fusion-monitor-cpp/security/policy
+    about: Read the private reporting instructions. Do not open a public vulnerability issue.
+  - name: Questions and community discussions
+    url: https://github.com/marcos-henrique-tech/fusion-monitor-cpp/discussions
+    about: Ask questions and discuss ideas with the community.
