@@ -1,0 +1,10 @@
+# <type>(<scope>): <short summary>
+#
+# Explain what changed and why, if necessary.
+#
+# Refs: #123
+# BREAKING CHANGE: describe migration steps, if applicable.
+#
+# Types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert
+# Scope is optional. Use an imperative summary in English or Portuguese.
+# Do not include credentials, tokens or private information.

@@ -1,0 +1,44 @@
+name: Desktop CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows-build:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.12.1'
+          arch: win64_msvc2022_64
+          # Qt 6.11+ Windows repository layout fix, pinned to merged upstream commit.
+          aqtsource: git+https://github.com/miurahr/aqtinstall.git@8c3695d4a4e1ceabf6a74dc6c79681656dc6b74b
+      - name: Configure
+        run: cmake -S . -B build-ci -G "Visual Studio 17 2022" -A x64 -DNY_ENABLE_ADLX=OFF -DNY_FETCH_PAWNIO_MODULES=OFF
+      - name: Compile
+        run: cmake --build build-ci --config Release --parallel 2
+  macos-intel-build:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.12.1'
+      - name: Configure
+        run: cmake --preset macos-release
+      - name: Compile
+        run: cmake --build --preset macos-release --parallel 2
